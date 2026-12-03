@@ -1,0 +1,8 @@
+{
+  "survey": "Harbor soundings",
+  "stations": [
+    { "name": "Channel", "depth_m": 9, "verified": true },
+    { "name": "Pier, east side", "depth_m": 4.2, "verified": false }
+  ],
+  "instruments": { "sounder": "Echo 4", "last_service": null }
+}

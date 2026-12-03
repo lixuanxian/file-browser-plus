@@ -7,15 +7,21 @@ const { previewKind } = require('../dist/formats');
 const { renderMarkdown, renderHtml, localAsset } = require('../dist/markup');
 const demo = path.resolve(__dirname, '../demo');
 const resolve = parts => 'https://file.example/' + parts.join('/');
-function worker(name, data) {
+function worker(name, data, request) {
   return new Promise((resolve, reject) => {
     const job = new Worker(path.resolve(__dirname, '../dist', name + '.cjs'), { workerData: data });
     job.once('error', reject);
+    if (request) job.postMessage(request);
     job.once('message', msg => {
       void job.terminate();
-      if (msg.error) reject(new Error(msg.error)); else resolve(msg.result);
+      if (msg.error || msg.fatal) reject(new Error(msg.error || msg.fatal)); else resolve(msg.result);
     });
   });
+}
+const grid = (data, request = {}) => worker('grid-worker', data,
+  { id:1, table:0, size:50, start:0, column:0, query:'', full:false, ...request });
+function gridFile(file, request) {
+  return grid({ bytes:fs.readFileSync(path.join(demo,file)), kind:previewKind(file), ext:path.extname(file).slice(1), zh:false },request);
 }
 function document(file, extra={}) {
   return worker('document-worker', { bytes: fs.readFileSync(path.join(demo, file)), kind: previewKind(file),
@@ -23,7 +29,7 @@ function document(file, extra={}) {
 }
 
 test('file dispatch recognizes current formats regardless of case and leaves legacy Office in the editor', () => {
-  for (const [file, kind] of Object.entries({ 'A.OPUS':'audio','A.SILK':'audio','A.GLB':'model','A.PSB':'photoshop',
+  for (const [file, kind] of Object.entries({ 'A.OPUS':'audio','A.SILK':'audio','A.GLB':'model','A.PSB':'photoshop','A.JSON':'json',
     'A.DPS':'presentation','A.XLTM':'workbook','A.ODT':'opendocument','A.sqlite3':'sqlite','A.Parquet':'parquet' })) {
     assert.equal(previewKind(file), kind);
   }
@@ -56,10 +62,8 @@ test('OOXML workbook formats dates, percentages and uncached formulas', async ()
   sheet.C1 = { t:'n', f:'4+7' };
   XLSX.utils.book_append_sheet(workbook,sheet,'Observations');
   const bytes = XLSX.write(workbook,{type:'buffer',bookType:'xlsx'});
-  const html = await worker('document-worker',{bytes,kind:'workbook',ext:'xlsx',zh:false});
-  assert.match(html,/2027-03-16/);
-  assert.match(html,/28%/);
-  assert.match(html,/=4\+7/);
+  const result = await grid({bytes,kind:'workbook',ext:'xlsx',zh:false});
+  assert.deepEqual(result.rows[0], ['2027-03-16','28%','=4+7']);
 });
 
 test('large OpenDocument cell repetition stays within the output limit', () => {
@@ -90,13 +94,12 @@ test('static HTML resolves local media and strips automatic playback', () => {
   assert.ok(!html.includes('elsewhere'));
 });
 
-for (const file of ['office/survey.docx','office/soundings.xlsx','office/briefing.pptx','openoffice/field-notes.odt',
-  'openoffice/stations.ods','openoffice/briefing.odp','openoffice/stations.odg','office/soundings.xlsb',
-  'wps/harbor.wps','wps/soundings.et','wps/briefing.dps']) {
+for (const file of ['office/survey.docx','office/briefing.pptx','openoffice/field-notes.odt',
+  'openoffice/briefing.odp','openoffice/stations.odg',
+  'wps/harbor.wps','wps/briefing.dps']) {
   test('packaged document reader displays ' + file, async () => {
     const html = await document(file);
     assert.match(html, /Channel/);
-    if (/xls[xb]|ods|\.et$/.test(file)) assert.match(html, /<table>/);
     if (/pptx|odp|dps/.test(file)) {
       assert.equal(html.match(/<section>/g).length, 2);
       assert.ok(html.indexOf('Harbor survey') < html.indexOf('Channel'));
@@ -104,23 +107,40 @@ for (const file of ['office/survey.docx','office/soundings.xlsx','office/briefin
   });
 }
 
-for (const file of ['data/stations.csv','data/stations.tsv','data/stations.parquet','data/survey.sqlite']) {
-  test('data preview preserves values in ' + file, async () => {
-    const html = await document(file);
-    assert.match(html, /Channel/); assert.match(html, /Pier, east side/); assert.match(html, /Two passes\nverified/);
-    if (file.endsWith('.sqlite')) assert.match(html, /<summary>stations<\/summary>/);
+for (const file of ['data/stations.csv','data/stations.tsv','data/stations.parquet','data/survey.sqlite',
+  'office/soundings.xlsx','office/soundings.xlsb','openoffice/stations.ods','wps/soundings.et']) {
+  test('paged reader preserves values in ' + file, async () => {
+    const result = await gridFile(file, {query:'Channel', full:true});
+    assert.ok(result.rows.flat().includes('Channel'));
+    if (file.startsWith('data/')) {
+      const plain = await gridFile(file,{table:result.table});
+      assert.ok(plain.rows.flat().includes('Pier, east side'));
+      assert.ok(plain.rows.flat().includes('Two passes\nverified'));
+    } else assert.ok(result.available.length >= 1);
   });
 }
 
-test('SQLite preview preserves exact integers, empty-table columns and unmodified source bytes', async () => {
+test('SQLite keeps exact integers, empty schemas, literal search and quoted identifiers', async () => {
   const SQL = await require('sql.js')();
   const db = new SQL.Database();
-  db.run('CREATE TABLE "Numbers "" in name"(n INTEGER); INSERT INTO "Numbers "" in name" VALUES(9007199254740993); CREATE TABLE empty_items(id TEXT)');
+  db.run('CREATE TABLE "Numbers "" in name"(n INTEGER); INSERT INTO "Numbers "" in name" VALUES(9007199254740993); CREATE TABLE empty_items(id TEXT); CREATE TABLE strings(s TEXT)');
+  db.run('INSERT INTO strings VALUES (?)',['100%_verified']);
   const bytes = db.export(); db.close();
-  const copy = Buffer.from(bytes);
-  const html = await worker('document-worker',{bytes,kind:'sqlite',ext:'sqlite',zh:false});
-  assert.match(html,/9007199254740993/);assert.match(html,/empty_items/);assert.match(html,/>id</);
-  assert.deepEqual(Buffer.from(bytes),copy);
+  const data = {bytes,kind:'sqlite',ext:'sqlite',zh:false};
+  assert.deepEqual((await grid(data)).rows,[['9007199254740993']]);
+  assert.deepEqual((await grid(data,{table:1})).columns,['id']);
+  assert.deepEqual((await grid(data,{query:'%_',full:true})).available,[{id:2,name:'strings',count:1}]);
+  assert.equal((await grid(data,{query:'%_'})).total,0);
+});
+
+test('search and page navigation reach rows and columns beyond the first batch', async () => {
+  const columns = Array.from({length:41},(_,i) => 'c'+i);
+  const records = Array.from({length:256},(_,i) => [...Array(40).fill('sample'), 'value-'+i].join(','));
+  const data = {bytes:Buffer.from([columns.join(','),...records].join('\n')),kind:'delimited',ext:'csv'};
+  const last = await grid(data,{start:250,column:40});
+  assert.deepEqual(last.rows.at(-1),['value-255']);
+  assert.equal(last.total,256);
+  assert.deepEqual((await grid(data,{query:'value-255',column:40})).rows,[['value-255']]);
 });
 
 test('design archives return an embedded PNG from the real Sketch sample', async () => {
@@ -151,7 +171,8 @@ test('illustrated documents preserve images and slide placement', async () => {
 
 test('invalid containers report a readable preview error', async () => {
   for (const kind of ['sqlite','parquet','word','designArchive']) {
-    await assert.rejects(worker('document-worker',{bytes:Buffer.from('invalid input'),kind,ext:'db',zh:false}), Error);
+    const data = {bytes:Buffer.from('invalid input'),kind,ext:'db',zh:false};
+    await assert.rejects(['sqlite','parquet'].includes(kind) ? grid(data) : worker('document-worker',data), Error);
   }
 });
 

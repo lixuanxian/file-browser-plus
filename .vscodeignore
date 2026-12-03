@@ -3,10 +3,12 @@
 !package.nls.json
 !package.nls.zh-cn.json
 !README.md
+!docs/images/**
 !LICENSE
 !demo/**
 !media/**
 !dist/file-browser-plus.cjs
+!dist/grid-worker.cjs
 !dist/media-worker.cjs
 !dist/document-worker.cjs
 !dist/visuals/*.js

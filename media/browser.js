@@ -2,6 +2,16 @@
   const api = acquireVsCodeApi();
   const el = id => document.getElementById(id);
   const chinese = document.documentElement.lang.startsWith('zh');
+  const player = document.querySelector('audio');
+  const playback = attachPlayback(api, player, el('play-status'), el('compatibility'));
+  let track, trackName, trackLocation;
+  el('popout').onclick = () => api.postMessage({ action: 'popout', offset: player.currentTime });
+  function markPlaying() {
+    el('transport-state').textContent = player.ended ? (chinese ? '已结束' : 'Finished') : player.paused ? (chinese ? '已暂停' : 'Paused') : (chinese ? '正在播放' : 'Playing');
+    for (const row of el('rows').children) row.classList.toggle('playing', !player.paused && state?.location === trackLocation && row.dataset.name === trackName);
+  }
+  player.addEventListener('play', markPlaying);
+  player.addEventListener('pause', markPlaying);
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   let state;
@@ -40,15 +50,18 @@
       const td = tr.insertCell();
       const button = document.createElement('button');
       button.className = row.directory ? 'entry folder' : 'entry file';
+      button.dataset.kind = row.kind;
+      button.setAttribute('aria-label', row.name);
       button.textContent = row.name;
       button.addEventListener('focus', () => select(row.name));
       button.addEventListener('click', () => send('open', row.index));
       td.append(button);
-      for (const text of [row.kind, row.displaySize ?? '—', row.modified ? date.format(row.modified) : '—']) tr.insertCell().textContent = text;
+      for (const text of [row.directory ? row.kind : (row.name.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? row.kind), row.displaySize ?? '—', row.modified ? date.format(row.modified) : '—']) tr.insertCell().textContent = text;
       tr.addEventListener('click', () => select(row.name));
       fragment.append(tr);
     }
     el('rows').replaceChildren(fragment);
+    markPlaying();
     if (focused) [...el('rows').children].find(tr => tr.dataset.name === focused)?.querySelector('button').focus({ preventScroll: true });
     el('more').hidden = matching.length <= limit;
     el('status').textContent = state.error || (matching.length ? (chinese ? matching.length + ' 项' : matching.length + (matching.length === 1 ? ' item' : ' items')) :
@@ -85,9 +98,22 @@
   el('filter').addEventListener('input', () => { limit = 150; render(); });
   window.addEventListener('message', event => {
     const next = event.data;
+    if (next?.type === 'inlineAudio') {
+      if (track === next.track) playback.toggle();
+      else {
+        track = next.track;
+        trackName = next.name;
+        trackLocation = state.location;
+        el('track-name').textContent = next.name;
+        document.querySelector('.dock').hidden = false;
+        playback.load(next);
+      }
+      return;
+    }
     if (!Array.isArray(next?.rows) || state && next.version < state.version) return;
     if (next.location !== state?.location) { limit = 150; selected = undefined; el('filter').value = ''; }
     state = next;
+    el('folder-title').textContent = next.crumbs.at(-1);
     el('back').disabled = !state.canBack;
     el('forward').disabled = !state.canForward;
     el('up').disabled = !state.canUp;

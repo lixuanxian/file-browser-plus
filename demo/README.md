@@ -12,7 +12,7 @@ Open this folder in VS Code, then choose the File Browser Plus Activity Bar icon
 | [Two-page PDF](pdf/survey.pdf) | Page two gives the North, Pier and Channel readings. |
 | [Design](design/) | PSD and PSB contain a 720 × 420 composite. The Sketch document contains the same chart on its artboard and in its saved preview. The Figma and XD artboards contain editable bars for the three stations. |
 | [Models](models/) | Orbit the five-vertex harbor marker. The glTF file references its sibling marker.bin. Compare the FBX, Draco and Meshopt versions of the same marker. |
-| [Data](data/) | Compare the stations across CSV, TSV, Parquet and the two SQLite tables. A note contains a comma and another contains a line break. |
+| [Data](data/) | Compare CSV, TSV and Parquet, expand the station array in survey.json, or page through the 720 synthetic observations in harbor-log.sqlite. Search for “Echo sounder” with full database search enabled to find the stations table. |
 | [Microsoft Office](office/) | Word has a readings table, Excel has two sheets and PowerPoint has two slides. The illustrated Word and PowerPoint documents also contain the chart. |
 | [WPS Office](wps/) | Open `harbor.wps`, `soundings.et` and `briefing.dps`. WPS Office 12.1.2.29183 saved and reopened all three. |
 | [OpenOffice](openoffice/) | Inspect the same survey in Writer, Calc, Impress and Draw documents saved by Apache OpenOffice 4.1.17. |

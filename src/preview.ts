@@ -7,39 +7,47 @@ import { escapeHtml as e } from './html';
 import { renderHtml, renderMarkdown } from './markup';
 import { t } from './text';
 
-async function readLimited(uri: vscode.Uri, maxMiB: number): Promise<Uint8Array> {
-  const limit = maxMiB * 1024 * 1024;
-  const message = t(`Preview limit: ${maxMiB} MiB.`, `此预览的大小上限为 ${maxMiB} MiB。`);
-  if ((await vscode.workspace.fs.stat(uri)).size > limit) throw new Error(message);
-  const bytes = await vscode.workspace.fs.readFile(uri);
-  if (bytes.byteLength > limit) throw new Error(message);
-  return bytes;
-}
+import { MediaEndpoint, readLimited } from './playback';
+import { GridSession } from './grid';
+import { fileHeading, gridView, pdfView, label } from './view-shell';
+
+const JSON_LIMIT = 10_000_000;
+const isGrid = (kind: PreviewKind, path: string) => ['sqlite','delimited','workbook','parquet'].includes(kind) || /\.(ods|ots)$/i.test(path);
+const openText = (uri: vscode.Uri) => vscode.commands.executeCommand('vscode.openWith', uri, 'default');
 
 export class FilePreview implements vscode.Disposable {
   private readonly panel: vscode.WebviewPanel;
   private readonly media: vscode.Uri;
   private readonly library: vscode.Uri;
   private readonly visuals: vscode.Uri;
-  private decoding = false;
+  private player: MediaEndpoint | undefined;
+  private autoplay = true;
+  private grid: GridSession | undefined;
+  private json: string | undefined;
   private links: vscode.Uri[] = [];
   private readonly directory: vscode.Uri;
   private pending: AbortController | undefined;
   private disposed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners: vscode.Disposable[] = [];
-  constructor(private readonly uri: vscode.Uri, private readonly kind: PreviewKind, extensionUri: vscode.Uri, onClose: () => void) {
+  constructor(private readonly uri: vscode.Uri, private readonly kind: PreviewKind, extensionUri: vscode.Uri, private readonly offset: number, onClose: () => void) {
     this.directory = vscode.Uri.joinPath(uri, '..');
     this.media = vscode.Uri.joinPath(extensionUri, 'media');
     this.library = vscode.Uri.joinPath(extensionUri, 'dist', 'pdfjs');
     this.visuals = vscode.Uri.joinPath(extensionUri, 'dist', 'visuals');
     this.panel = vscode.window.createWebviewPanel('fileBrowserPlus.preview', uri.path.split('/').pop() || uri.path,
-      vscode.ViewColumn.Active, { enableScripts: ['pdf','audio','video','image','model','photoshop','markdown'].includes(kind),
+      vscode.ViewColumn.Active, { enableScripts: isGrid(kind, uri.path) || ['json','pdf','audio','video','image','model','photoshop','markdown'].includes(kind),
         localResourceRoots: [this.directory, this.media, this.library, this.visuals], retainContextWhenHidden: true });
     this.panel.webview.html = this.page('<main role="status" aria-busy="true">' + e(t('Loading…','正在加载…')) + '</main>',
       `default-src 'none'; style-src ${this.panel.webview.cspSource};`);
-    if (kind === 'audio' || kind === 'video') this.listeners.push(this.panel.webview.onDidReceiveMessage(message => {
-      if (message?.action === 'decode') void this.decode();
+    if (kind === 'audio' || kind === 'video') {
+      this.player = new MediaEndpoint(this.panel.webview, kind === 'video');
+      this.listeners.push(this.player);
+    }
+    this.listeners.push(this.panel.webview.onDidReceiveMessage(msg => {
+      if (msg?.action === 'grid') this.grid?.request(msg);
+      if (kind === 'json' && msg?.action === 'json' && this.json !== undefined) void this.panel.webview.postMessage({ type: 'json', text: this.json });
+      if (kind === 'json' && msg?.action === 'text') void openText(uri);
     }));
     if (kind === 'markdown') this.listeners.push(this.panel.webview.onDidReceiveMessage(message => {
       if (message?.action !== 'openLink' || !Number.isSafeInteger(message.index)) return;
@@ -49,28 +57,14 @@ export class FilePreview implements vscode.Disposable {
     this.listeners.push(this.panel.onDidDispose(() => { this.dispose(); onClose(); }));
   }
 
-  show(): void { this.panel.reveal(); }
+  show(offset?: number): void {
+    this.panel.reveal();
+    if (this.player) void this.player.send({ type: 'startPlayback', offset });
+  }
   changed(uri: vscode.Uri): void {
     if (uri.toString() !== this.uri.toString() || this.disposed) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => { void this.refresh(); }, 250);
-  }
-
-  private async decode(): Promise<void> {
-    const signal = this.pending?.signal;
-    if (!signal || signal.aborted || this.decoding) return;
-    this.decoding = true;
-    try {
-      const bytes = await readLimited(this.uri, 64);
-      const result = await runWorker<{ bytes: Uint8Array; mime: string }>('media-worker', {
-        bytes, video: this.kind === 'video', ext: posix.extname(this.uri.path).slice(1).toLowerCase()
-      }, signal, 70000);
-      if (!signal.aborted) await this.panel.webview.postMessage({ type: 'decode', mime: result.mime, bytes: result.bytes });
-    } catch (error) {
-      if (!signal.aborted) await this.panel.webview.postMessage({ type: 'decode', error: error instanceof Error ? error.message : String(error) });
-    } finally {
-      if (signal === this.pending?.signal) this.decoding = false;
-    }
+    this.timer = setTimeout(() => { this.autoplay = false; void this.refresh(); }, 250);
   }
 
   private resource(uri: vscode.Uri): string { return this.panel.webview.asWebviewUri(uri).toString(); }
@@ -86,7 +80,9 @@ export class FilePreview implements vscode.Disposable {
   async refresh(): Promise<void> {
     if (this.disposed) return;
     this.pending?.abort();
-    this.decoding = false;
+    this.grid = undefined;
+    this.json = undefined;
+    this.player?.select(this.uri);
     const controller = this.pending = new AbortController();
     const { signal } = controller;
     const source = this.panel.webview.cspSource;
@@ -104,29 +100,48 @@ export class FilePreview implements vscode.Disposable {
     const url = e(this.resource(this.uri));
     const name = e(this.uri.path.split('/').pop() || this.uri.path);
     const nonce = randomBytes(18).toString('base64');
+    const ext = posix.extname(this.uri.path).slice(1).toLowerCase();
+    const heading = fileHeading(this.uri.path.split('/').pop() || this.uri.path, ext);
+    const js = (file: string) => '<script nonce="' + nonce + '" src="' + e(this.resource(vscode.Uri.joinPath(this.media, file))) + '"></script>';
+    const trusted = base + ` script-src 'nonce-${nonce}';`;
+    if (isGrid(this.kind, this.uri.path)) {
+      const bytes = await readLimited(this.uri, ['sqlite','parquet'].includes(this.kind) ? 64 : 32);
+      signal.throwIfAborted();
+      this.grid = new GridSession(this.panel.webview, { bytes, kind: this.kind, ext, zh: /^zh\b/i.test(vscode.env.language) }, signal);
+      return this.page('<main class="grid-view">' + heading + gridView(this.kind === 'sqlite') + '</main>' + js('grid.js'), trusted, 'workspace');
+    }
+    if (this.kind === 'json') {
+      const textButton = '<button id="source">' + label('Open as text','以文本打开') + '</button>';
+      const size = (await vscode.workspace.fs.stat(this.uri)).size;
+      const bytes = size <= JSON_LIMIT ? await vscode.workspace.fs.readFile(this.uri) : undefined;
+      if (!bytes || bytes.byteLength > JSON_LIMIT) {
+        return this.page('<main class="json-view">' + heading + textButton + '<p>' + label('This JSON exceeds the 10 MB tree limit.', '此 JSON 超过 10 MB 树视图上限。') + '</p></main>' + js('json.js'), trusted, 'workspace');
+      }
+      signal.throwIfAborted();
+      this.json = new TextDecoder().decode(bytes);
+      return this.page('<main class="json-view">' + heading + textButton +
+        '<div id="tree"></div></main>' + js('json.js'), trusted, 'workspace');
+    }
     if (this.kind === 'pdf') {
       const script = e(this.resource(vscode.Uri.joinPath(this.media, 'pdf.mjs')));
       const library = e(this.resource(this.library)) + '/';
       // Only the bundled entry script and its PDF.js module graph execute in this view.
       const policy = base + ` script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'; worker-src blob:; connect-src ${source} blob:; font-src blob: ${source}; img-src blob: data:;`;
       return this.page(`<main class="pdf" data-library="${library}" data-url="${url}" data-error="${e(t('Cannot display PDF.', '无法显示 PDF。'))}">
-        <nav aria-label="PDF"><button id="previous" disabled>${e(t('Previous page', '上一页'))}</button>
-        <span role="status">${e(t('Loading…', '正在加载…'))}</span><button id="next" disabled>${e(t('Next page', '下一页'))}</button></nav>
-        <canvas aria-label="${name}"></canvas></main><script type="module" nonce="${nonce}" src="${script}"></script>`, policy);
+        ${pdfView()}</main><script type="module" nonce="${nonce}" src="${script}"></script>`, policy, 'workspace');
     }
     if (this.kind === 'image') {
-      return this.page(`<main class="media"><img src="${url}" alt="${name}"><p id="error" role="alert" hidden>${e(t('Cannot display image.', '无法显示图片。'))}</p></main>
+      return this.page(`<main class="image-view">${heading}<button id="zoom">${label('Actual size','实际大小')}</button><div class="image-stage"><img src="${url}" alt="${name}"></div><p id="error" role="alert" hidden>${e(t('Cannot display image.', '无法显示图片。'))}</p></main>
         <script nonce="${nonce}">const img=document.querySelector('img');const fail=()=>document.querySelector('#error').hidden=false;
-        img.addEventListener('error',fail);if(img.complete && !img.naturalWidth)fail();</script>`, base + ` script-src 'nonce-${nonce}'; img-src ${source};`);
+        const zoom=document.querySelector('#zoom');zoom.onclick=()=>{const actual=img.classList.toggle('actual');zoom.textContent=actual?'${label('Fit image','适应窗口')}':'${label('Actual size','实际大小')}';};img.addEventListener('error',fail);if(img.complete && !img.naturalWidth)fail();</script>`, base + ` script-src 'nonce-${nonce}'; img-src ${source};`);
     }
     if (this.kind === 'audio' || this.kind === 'video') {
       const video = this.kind === 'video';
-      const script = e(this.resource(vscode.Uri.joinPath(this.media, 'playback.js')));
-      const limit = video ? t('Converted preview · up to 90 seconds', '转码预览 · 最多 90 秒') : t('Converted preview · up to 5 minutes', '转码预览 · 最多 5 分钟');
-      return this.page(`<main class="media"><${this.kind} controls preload="metadata" src="${url}" aria-label="${name}"></${this.kind}>
-        <div><button id="compatibility">${e(t('Play with bundled codecs','使用内置解码器播放'))}</button></div>
-        <p role="status" class="note" data-loading="${e(t('Decoding recording…','正在解码…'))}" data-failed="${e(t('Cannot play recording.','无法播放。'))}" data-limit="${e(limit)}"></p></main>
-        <script nonce="${nonce}" src="${script}"></script>`, base + ` script-src 'nonce-${nonce}'; media-src ${source} blob:;`);
+      return this.page(`<main class="player-view">${heading}<div class="player-stage ${video ? 'cinema' : 'audio-stage'}">
+        ${video ? '' : '<div class="sound-mark" aria-hidden="true">♫</div>'}
+        <${this.kind} controls preload="metadata" data-url="${url}" data-track="${e(this.uri.toString())}" data-offset="${this.autoplay ? this.offset : 0}" data-autoplay="${this.autoplay}" aria-label="${name}"></${this.kind}></div>
+        <div class="player-tools"><button id="resume" hidden>${label('Play','播放')}</button><button id="compatibility">${label('Use bundled codecs','使用内置解码器')}</button><span id="play-status" role="status"></span></div></main>` +
+        js('playback.js'), trusted + ` media-src ${source} blob:;`, 'workspace');
     }
     if (this.kind === 'model' || this.kind === 'photoshop') {
       if ((await vscode.workspace.fs.stat(this.uri)).size > 64 * 1024 * 1024) throw new Error(t('Preview limit: 64 MiB.', '预览上限为 64 MiB。'));
@@ -140,7 +155,7 @@ export class FilePreview implements vscode.Disposable {
         <span class="note">${e(t('Drag to orbit · Scroll to zoom','拖动旋转 · 滚轮缩放'))}</span></div>
         <div id="viewport" aria-label="${name}"></div>` : '';
       return this.page(`<main class="${this.kind}" data-url="${url}" data-ext="${e(ext)}" data-name="${name}"${decoderData}
-        data-wireframe="${e(t('Wireframe view','线框视图'))}">${tools}<p role="status">${e(t('Loading…','正在加载…'))}</p></main>
+        data-wireframe="${e(t('Wireframe view','线框视图'))}">${heading}${tools}<p role="status">${e(t('Loading…','正在加载…'))}</p></main>
         <script type="module" nonce="${nonce}" src="${script}"></script>`, base + ` script-src 'nonce-${nonce}'${modelPolicy} img-src ${source} blob: data:; connect-src ${source} blob: data:;`);
     }
 
@@ -155,7 +170,7 @@ export class FilePreview implements vscode.Disposable {
           return String(this.links.length-1);
         });
         const script = e(this.resource(vscode.Uri.joinPath(this.media, 'markdown.js')));
-        return this.page('<main>' + content + '</main><script nonce="' + nonce + '" src="' + script + '"></script>',
+        return this.page('<main class="document-view">' + heading + content + '</main><script nonce="' + nonce + '" src="' + script + '"></script>',
           base + ` img-src ${source}; script-src 'nonce-${nonce}';`);
       }
       const content = renderHtml(text, resolve);
@@ -170,7 +185,7 @@ export class FilePreview implements vscode.Disposable {
     const bytes = await readLimited(this.uri, this.kind === 'sqlite' || this.kind === 'parquet' ? 64 : 32);
     const html = await runWorker<string>('document-worker', { bytes, kind: this.kind, ext: posix.extname(this.uri.path).slice(1).toLowerCase(),
       zh: /^zh\b/i.test(vscode.env.language) }, signal);
-    return this.page('<main>' + (html.trim() || '<p>' + e(t('This document has no previewable text.', '此文档没有可预览的文本。')) + '</p>') + '</main>', ['word','presentation','designArchive'].includes(this.kind) ? base + ' img-src data:;' : base);
+    return this.page('<main class="document-view">' + heading + (html.trim() || '<p>' + e(t('This document has no previewable text.', '此文档没有可预览的文本。')) + '</p>') + '</main>', ['word','presentation','designArchive'].includes(this.kind) ? base + ' img-src data:;' : base);
   }
 
   dispose(): void {
@@ -192,14 +207,15 @@ export class Previews implements vscode.Disposable {
     this.events = [watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed),
       vscode.workspace.onDidSaveTextDocument(doc => changed(doc.uri))];
   }
-  async open(uri: vscode.Uri): Promise<void> {
+  async open(uri: vscode.Uri, offset?: number): Promise<void> {
     const kind = previewKind(uri.path);
     if (!kind) { await vscode.commands.executeCommand('vscode.open', uri); return; }
+    if (kind === 'json' && (await vscode.workspace.fs.stat(uri)).size > JSON_LIMIT) { await openText(uri); return; }
     const key = uri.toString();
     let panel = this.panels.get(key);
-    if (panel) panel.show();
+    if (panel) { panel.show(offset); return; }
     else {
-      panel = new FilePreview(uri, kind, this.extensionUri, () => this.panels.delete(key));
+      panel = new FilePreview(uri, kind, this.extensionUri, offset ?? 0, () => this.panels.delete(key));
       this.panels.set(key, panel);
     }
     await panel.refresh();

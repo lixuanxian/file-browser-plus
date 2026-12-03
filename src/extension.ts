@@ -148,8 +148,8 @@ export function activate(context: vscode.ExtensionContext) {
     let browser = browsers.get(key);
     if (browser) { browser.show(); await browser.navigate(uri); }
     else {
-      browser = new FolderBrowser(root, uri, context.extensionUri, async (action, target) => {
-        if (action === 'preview') return previews.open(target);
+      browser = new FolderBrowser(root, uri, context.extensionUri, async (action, target, offset) => {
+        if (action === 'preview') return previews.open(target, offset);
         if (action === 'inspect') return inspect(target);
         return manage(action, target);
       }, () => browsers.delete(key));

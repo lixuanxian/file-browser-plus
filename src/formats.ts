@@ -6,6 +6,7 @@ const formats = {
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'ico'],
   html: ['html', 'htm'],
   markdown: ['md', 'markdown', 'mdown'],
+  json: ['json'],
   pdf: ['pdf', 'ai'],
   word: ['docx', 'docm', 'dotx', 'dotm', 'wps', 'wpt'],
   workbook: ['xlsx', 'xlsb', 'xlsm', 'xltx', 'xltm', 'et', 'ett'],

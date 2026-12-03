@@ -1,18 +1,14 @@
 import { posix } from 'node:path';
 import { DOMParser, onErrorStopParsing, type Document, type Element } from '@xmldom/xmldom';
 import { fromBufferPromise, type Entry, type ZipFile } from 'yauzl';
-import { all, attr, children, clipped, first, PreviewBudget } from './office-xml';
+import { all, attr, children, first, PreviewBudget } from './office-xml';
 import { slide } from './office-pages';
-import { SSF } from 'xlsx';
 import { renderOdf } from './odf';
 import { escapeHtml as esc } from './html';
 
-export type OfficeKind = 'word' | 'workbook' | 'presentation' | 'opendocument';
+export type OfficeKind = 'word' | 'presentation' | 'opendocument';
 const MiB = 1024 * 1024;
-const maxRows = 300;
-const maxColumns = 64;
 const maxSections = 100;
-const runs = (element: Element) => all(element, 't').map(run => run.textContent).join('');
 const numbered = (number: number) => String(number + 1);
 
 class Parts {
@@ -132,73 +128,6 @@ function word(doc: Document, image: ImageSource): string {
   return children(body).map(el => el.localName === 'p' ? paragraph(el,image) : el.localName === 'tbl' ? table(el) : paragraphs(el)).join('');
 }
 
-function columnIndex(reference: string): number {
-  const letters = /^([A-Z]{1,3})[1-9]\d*$/i.exec(reference)?.[1];
-  if (!letters) return -1;
-  return [...letters.toUpperCase()].reduce((value, letter) => value * 26 + letter.charCodeAt(0) - 64, 0) - 1;
-}
-
-function columnName(index: number): string {
-  let name = '';
-  for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
-    name = String.fromCharCode(65 + (value - 1) % 26) + name;
-  }
-  return name;
-}
-
-function worksheetFormats(styles: Document | undefined, workbook: Document): (value: string, style: string) => string {
-  const codes = new Map<number, string>();
-  if (styles) for (const item of all(styles,'numFmt')) {
-    const code = attr(item,'formatCode');
-    if (code.length <= 512) codes.set(Number(attr(item,'numFmtId')),code);
-  }
-  const xfs = styles && all(styles,'cellXfs')[0];
-  const formats = xfs ? children(xfs).map(xf => {
-    const id = Number(attr(xf,'numFmtId'));
-    return codes.get(id) ?? id;
-  }) : [];
-  const date1904 = ['1','true'].includes(attr(all(workbook,'workbookPr')[0],'date1904'));
-  return (value, style) => {
-    const format = formats[Number(style)];
-    if (!value || !format || !Number.isFinite(Number(value))) return value;
-    try { return SSF.format(format,Number(value),{ date1904 }); }
-    catch { return value; }
-  };
-}
-
-function worksheet(doc: Document, strings: string[], zh: boolean, budget: PreviewBudget, format: (value: string, style: string) => string): string {
-  const rows = all(doc, 'row');
-  const grid: Array<{ number: string; cells: string[] }> = [];
-  let cropped = rows.length > maxRows;
-  let width = 0;
-  for (const [rowIndex, row] of rows.slice(0, maxRows).entries()) {
-    const cells: string[] = [];
-    for (const cell of children(row).filter(el => el.localName === 'c')) {
-      const reference = columnIndex(attr(cell, 'r'));
-      const col = reference === -1 ? cells.length : reference;
-      if (col >= maxColumns) { cropped = true; continue; }
-      const v = all(cell, 'v')[0]?.textContent ?? '';
-      const formula = all(cell, 'f')[0]?.textContent;
-      switch (attr(cell, 't')) {
-        case 's': cells[col] = strings[Number(v)] ?? ''; break;
-        case 'inlineStr': cells[col] = runs(cell); break;
-        case 'b': cells[col] = v === '1' ? 'TRUE' : 'FALSE'; break;
-        case 'n': case '': cells[col] = v ? format(v,attr(cell,'s')) : formula ? '=' + formula : ''; break;
-        default: cells[col] = v || (formula ? '=' + formula : '');
-      }
-      cells[col] = esc(clipped(cells[col] ?? ''));
-      budget.reserve(cells[col]!.length + 9);
-    }
-    grid.push({ number: attr(row, 'r') || numbered(rowIndex), cells });
-    width = Math.max(width, cells.length);
-  }
-  const limit = cropped ? '<p>' + (zh ? '最多显示前 300 个数据行和前 64 列。' : 'Showing up to 300 stored rows and the first 64 columns.') + '</p>' : '';
-  return limit + '<div class="scroll"><table><thead><tr><th>#</th>' + Array.from({ length: width }, (_, i) =>
-    '<th scope="col">' + columnName(i) + '</th>').join('') + '</tr></thead><tbody>' + grid.map(row =>
-    '<tr><th scope="row">' + esc(row.number) + '</th>' + Array.from({ length: width }, (_, col) =>
-      '<td>' + (row.cells[col] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
-}
-
 export async function renderOffice(bytes: Uint8Array, kind: OfficeKind, zh = false): Promise<string> {
   const zip = await fromBufferPromise(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { lazyEntries: true, autoClose: false });
   try {
@@ -211,13 +140,8 @@ export async function renderOffice(bytes: Uint8Array, kind: OfficeKind, zh = fal
     const doc = await parts.xml(main);
     if (kind === 'word') return word(doc, await embeddedImages(parts, main, doc, budget));
     const rels = await parts.relationships(main);
-    const sheets = kind === 'workbook';
-    const elements = all(doc, sheets ? 'sheet' : 'sldId');
-    if (!elements.length) throw new Error('No sheets or slides found in this document.');
-    const shared = [...rels.values()].find(rel => rel.type === 'sharedStrings');
-    const style = sheets && [...rels.values()].find(rel => rel.type === 'styles');
-    const format = worksheetFormats(style ? await parts.xml(style.path) : undefined,doc);
-    const strings = sheets && shared ? all(await parts.xml(shared.path), 'si').map(runs) : [];
+    const elements = all(doc, 'sldId');
+    if (!elements.length) throw new Error('No slides found in this document.');
     const sections: string[] = [];
     const templates = new Map<string, Document>();
     const parents = new Map<string, string>();
@@ -237,20 +161,16 @@ export async function renderOffice(bytes: Uint8Array, kind: OfficeKind, zh = fal
       // Presentations have both a numeric id and a namespaced relationship id.
       const id = Array.from(el.attributes).find(a => a.localName === 'id' && a.namespaceURI?.endsWith('/relationships'))?.value;
       const rel = id && rels.get(id);
-      if (!rel || rel.type !== (sheets ? 'worksheet' : 'slide')) continue;
+      if (!rel || rel.type !== 'slide') continue;
       const section = await parts.xml(rel.path);
-      const title = sheets ? attr(el, 'name') : (zh ? '幻灯片 ' : 'Slide ') + numbered(index);
-      let content: string;
-      if (sheets) content = worksheet(section, strings, zh, budget, format);
-      else {
-        const layout = await template(rel.path, 'slideLayout');
-        const master = layout && await template(layout[0], 'slideMaster');
-        const image = await embeddedImages(parts, rel.path, section, budget);
-        content = slide(section,layout?.[1],master?.[1],size,image,title,paragraph);
-      }
+      const title = (zh ? '幻灯片 ' : 'Slide ') + numbered(index);
+      const layout = await template(rel.path, 'slideLayout');
+      const master = layout && await template(layout[0], 'slideMaster');
+      const image = await embeddedImages(parts, rel.path, section, budget);
+      const content = slide(section,layout?.[1],master?.[1],size,image,title,paragraph);
       sections.push('<section><h2>' + esc(title) + '</h2>' + content + '</section>');
     }
-    if (!sections.length) throw new Error('No supported sheets or slides found.');
+    if (!sections.length) throw new Error('No supported slides found.');
     if (elements.length > maxSections) sections.push('<p>' + (zh ? '显示前 100 项。' : 'Showing the first 100 sections.') + '</p>');
     return sections.join('');
   } finally { zip.close(); }

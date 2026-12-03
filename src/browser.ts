@@ -7,12 +7,16 @@ import { t } from './text';
 import { protectedRoot } from './management';
 import { previewKind } from './formats';
 
+import { MediaEndpoint } from './playback';
+
 type Action = 'preview' | 'inspect' | 'delete' | 'newFolder';
 interface Row { name: string; directory: boolean; kind: string; size?: number; modified?: number; displaySize?: string; }
 const label = (uri: vscode.Uri) => uri.path.replace(/\/$/, '').split('/').pop() || uri.fsPath;
 
 export class FolderBrowser implements vscode.Disposable {
   private readonly panel: vscode.WebviewPanel;
+  private readonly player: MediaEndpoint;
+  private track: vscode.Uri | undefined;
   private readonly listeners: vscode.Disposable[] = [];
   private history: vscode.Uri[];
   private position = 0;
@@ -24,20 +28,21 @@ export class FolderBrowser implements vscode.Disposable {
   private disposed = false;
 
   constructor(private readonly root: vscode.Uri, initial: vscode.Uri, extensionUri: vscode.Uri,
-    private readonly action: (action: Action, uri: vscode.Uri) => Promise<unknown>, onClose: () => void) {
+    private readonly action: (action: Action, uri: vscode.Uri, offset?: number) => Promise<unknown>, onClose: () => void) {
     this.history = [initial];
     const media = vscode.Uri.joinPath(extensionUri, 'media');
     this.panel = vscode.window.createWebviewPanel('fileBrowserPlus.browser', label(initial), vscode.ViewColumn.Active,
-      { enableScripts: true, localResourceRoots: [media], retainContextWhenHidden: true });
-    this.listeners.push(this.panel.onDidDispose(() => { this.dispose(); onClose(); }),
+      { enableScripts: true, localResourceRoots: [media, root], retainContextWhenHidden: true });
+    this.player = new MediaEndpoint(this.panel.webview);
+    this.listeners.push(this.player, this.panel.onDidDispose(() => { this.dispose(); onClose(); }),
       this.panel.webview.onDidReceiveMessage(message => this.receive(message).catch(error => vscode.window.showErrorMessage(String(error)))));
     const resource = (name: string) => e(this.panel.webview.asWebviewUri(vscode.Uri.joinPath(media, name)).toString());
     const nonce = randomBytes(18).toString('base64');
     const btn = (id: string, en: string, zh: string) => '<button id="' + id + '">' + e(t(en, zh)) + '</button>';
     this.panel.webview.html = `<!doctype html><html lang="${e(vscode.env.language)}"><head><meta charset="utf-8">
-      <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${this.panel.webview.cspSource}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">
+      <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${this.panel.webview.cspSource}; media-src ${this.panel.webview.cspSource} blob:; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">
       <link rel="stylesheet" href="${resource('browser.css')}"></head><body>
-      <header><nav aria-label="${e(t('Folder navigation', '目录导航'))}" id="navigation">
+      <header><h1 id="folder-title">${e(label(initial))}</h1><nav aria-label="${e(t('Folder navigation', '目录导航'))}" id="navigation">
       ${btn('back','Back','后退')}${btn('forward','Forward','前进')}${btn('up','Up','上一级')}${btn('refresh','Refresh','刷新')}
       </nav><nav id="crumbs" aria-label="${e(t('Path', '路径'))}"></nav></header>
       <main><div class="tools"><input type="search" id="filter" aria-label="${e(t('Filter by name','按名称筛选'))}" placeholder="${e(t('Filter by name…','按名称筛选…'))}">
@@ -45,7 +50,10 @@ export class FolderBrowser implements vscode.Disposable {
       <p role="status" id="status"></p><table><thead><tr><th><button data-sort="name">${t('Name','名称')}</button></th>
       <th>${t('Type','类型')}</th><th><button data-sort="size">${t('Size','大小')}</button></th>
       <th><button data-sort="modified">${t('Modified','修改时间')}</button></th></tr></thead><tbody id="rows"></tbody></table>
-      ${btn('more','Show more','显示更多')}</main><script nonce="${nonce}" src="${resource('browser.js')}"></script></body></html>`;
+      ${btn('more','Show more','显示更多')}</main><aside class="dock" hidden aria-label="${e(t('Audio player','音频播放器'))}">
+      <div class="track-info"><span id="transport-state"></span><strong id="track-name"></strong></div>
+      <audio controls preload="metadata"></audio><div class="dock-actions"><button id="resume" hidden>${e(t('Play','播放'))}</button><button id="compatibility">${e(t('Use bundled codecs','使用内置解码器'))}</button>
+      ${btn('popout','Open in tab','在标签页播放')}</div><span id="play-status" role="status"></span></aside><script nonce="${nonce}" src="${resource('playback.js')}"></script><script nonce="${nonce}" src="${resource('browser.js')}"></script></body></html>`;
     this.watch();
   }
 
@@ -124,6 +132,11 @@ export class FolderBrowser implements vscode.Disposable {
   private async receive(value: unknown): Promise<void> {
     if (!value || typeof value !== 'object' || !('action' in value) || this.disposed) return;
     if (value.action === 'ready' || value.action === 'refresh') { await this.refresh(); return; }
+    if (value.action === 'popout' && this.track) {
+      const offset = 'offset' in value && typeof value.offset === 'number' && Number.isFinite(value.offset) ? Math.max(0, value.offset) : 0;
+      await this.action('preview', this.track, offset);
+      return;
+    }
     if (!('version' in value) || value.version !== this.generation) return;
     const index = 'index' in value && typeof value.index === 'number' && Number.isInteger(value.index) ? value.index : -1;
     switch (value.action) {
@@ -145,7 +158,12 @@ export class FolderBrowser implements vscode.Disposable {
     const uri = vscode.Uri.joinPath(this.current, row.name);
     if (value.action === 'open') {
       if (row.directory) await this.navigate(uri);
-      else await this.action('preview', uri);
+      else if (previewKind(uri.path) === 'audio') {
+        if (uri.toString() !== this.track?.toString()) this.player.select(uri);
+        this.track = uri;
+        await this.panel.webview.postMessage({ type: 'inlineAudio', track: uri.toString(), name: row.name,
+          url: this.panel.webview.asWebviewUri(uri).toString() });
+      } else await this.action('preview', uri);
     } else if (value.action === 'inspect' || value.action === 'delete') await this.action(value.action, uri);
   }
 

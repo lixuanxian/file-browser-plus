@@ -1,7 +1,5 @@
 import * as CFB from 'cfb';
 import WordExtractor from 'word-extractor';
-import * as XLSX from 'xlsx';
-import { clipped, PreviewBudget } from './office-xml';
 import { escapeHtml as e } from './html';
 
 const invalid = () => new Error('The WPS presentation structure is incomplete or unsupported.');
@@ -99,32 +97,6 @@ function slides(input, zh) {
 export async function renderNativeWps(input, kind, zh) {
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   if (kind === 'presentation') return slides(bytes, zh);
-  if (kind === 'word') {
-    const document = await new WordExtractor().extract(bytes);
-    return document.getBody().split(/[\r\n]+/).map(line => '<p>' + e(line) + '</p>').join('');
-  }
-  return renderBinaryWorkbook(bytes);
-}
-
-export function renderBinaryWorkbook(bytes) {
-  const budget = new PreviewBudget();
-  const workbook = XLSX.read(bytes, { type:'buffer', sheetRows:300, cellHTML:false, cellStyles:false, bookVBA:false });
-  return workbook.SheetNames.slice(0,100).map(name => {
-    const sheet = workbook.Sheets[name];
-    const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
-    range.e.r = Math.min(range.e.r, range.s.r+299);
-    range.e.c = Math.min(range.e.c, range.s.c+63);
-    const rows = [];
-    for (let r=range.s.r; r<=range.e.r; r++) {
-      const cells = [];
-      for (let c=range.s.c; c<=range.e.c; c++) {
-        const cell = sheet[XLSX.utils.encode_cell({r,c})];
-        const html = '<td>' + e(clipped(cell?.w ?? String(cell?.v ?? ''))) + '</td>';
-        budget.reserve(html.length);
-        cells.push(html);
-      }
-      rows.push('<tr>' + cells.join('') + '</tr>');
-    }
-    return '<section><h2>' + e(name) + '</h2><div class="scroll"><table><tbody>' + rows.join('') + '</tbody></table></div></section>';
-  }).join('');
+  const document = await new WordExtractor().extract(bytes);
+  return document.getBody().split(/[\r\n]+/).map(line => '<p>' + e(line) + '</p>').join('');
 }

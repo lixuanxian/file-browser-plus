@@ -113,6 +113,22 @@ exports.run = async function () {
   await vscode.window.showTextDocument(document);
   assert.ok(vscode.window.activeTextEditor, 'File can be opened');
   assert.equal(root(firstUri).errors, 0);
+  const jsonBytes = Buffer.alloc(10_000_001, 32);
+  jsonBytes.write('{}');
+  for (const [filename, size] of [['at-limit.json', 10_000_000], ['over-limit.json', 10_000_001]]) {
+    const target = vscode.Uri.file(path.join(run, 'outside', filename));
+    await fs.writeFile(target.fsPath, jsonBytes.subarray(0, size));
+    await vscode.commands.executeCommand('fileBrowserPlus.preview', target);
+    if (size === 10_000_000) {
+      await deadlineWait('10 MB opens in the JSON tree', () => {
+        const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+        return tab?.label === filename && tab.input instanceof vscode.TabInputWebview;
+      });
+    } else {
+      await deadlineWait('Larger JSON opens as text', () => vscode.window.activeTextEditor?.document.uri.toString() === target.toString());
+    }
+  }
+  console.log('PASS exact JSON size boundary and text-editor fallback');
   await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({ passed: true, snapshot: api.getSnapshot() }, null, 2));
   console.log('All extension integration checks passed.');
 };

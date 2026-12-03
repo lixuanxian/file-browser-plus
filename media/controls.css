@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  --surface: var(--vscode-editor-background);
+  --raised: var(--vscode-editorWidget-background, var(--surface));
+  --ink: var(--vscode-editor-foreground);
+  --muted: var(--vscode-descriptionForeground);
+  --line: var(--vscode-panel-border, color-mix(in srgb, var(--ink) 20%, transparent));
+  --accent: var(--vscode-textLink-foreground);
+  --tint: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --mono: var(--vscode-editor-font-family, monospace);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--ink); background: var(--surface); font: var(--vscode-font-size,14px)/1.5 var(--vscode-font-family,system-ui); }
+button, input, select { font: inherit; color: inherit; }
+button, select, input[type=number], input[type=search] {
+  border: 1px solid var(--vscode-contrastBorder,var(--line)); border-radius: 5px;
+  background: var(--raised); color: var(--ink); min-height: 29px; padding: 3px 9px;
+}
+button, select { cursor: pointer; }
+select option { color: var(--ink); background: var(--surface); }
+button:hover:enabled { background: var(--vscode-list-hoverBackground,var(--tint)); }
+button:disabled,select:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+input[type=search] { background: var(--vscode-input-background); color: var(--vscode-input-foreground); }
+input[type=checkbox] { accent-color: var(--accent); }
+.file-heading { display: flex; gap: 12px; align-items: center; padding: 16px 0; text-align: start; }
+.file-heading h1, #folder-title { margin: 0; font-size: clamp(18px,2.3vw,26px); line-height: 1.2; font-weight: 600; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.format { display: inline-grid; place-items: center; min-width: 38px; min-height: 31px; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--accent); background: var(--tint); font: 600 11px/1 var(--mono); }
+body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
+body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
+#resume { color:var(--vscode-button-foreground); background:var(--vscode-button-background); }

@@ -36,6 +36,7 @@ async function build() {
   const plans = [
     { ...backend, entryPoints: ['src/extension.ts'], outfile: 'dist/file-browser-plus.cjs', external: ['vscode'] },
     { ...backend, entryPoints: ['src/document-worker.mjs'], outfile: 'dist/document-worker.cjs' },
+    { ...backend, entryPoints: ['src/grid-worker.mjs'], outfile: 'dist/grid-worker.cjs' },
     { ...backend, entryPoints: ['src/media-worker.cjs'], outfile: 'dist/media-worker.cjs' },
     { ...shared, entryPoints: ['src/web/model.js','src/web/photoshop.js'], platform: 'browser', format: 'esm', target: 'chrome128', outdir: 'dist/visuals' }
   ];
