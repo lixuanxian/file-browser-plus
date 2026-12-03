@@ -1,0 +1,118 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const vscode = require('vscode');
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+exports.run = async function () {
+  const run = process.env.FILE_BROWSER_PLUS_TEST_RUN;
+  assert.ok(run, 'Expected isolated test fixture path');
+  const extension = vscode.extensions.getExtension('kgraph.file-browser-plus');
+  assert.ok(extension, 'Extension is discoverable');
+  const api = await extension.activate();
+  const commands = await vscode.commands.getCommands(true);
+  for (const command of ['refresh', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'newFolder', 'delete', 'permissions']) {
+    assert.ok(commands.includes(`fileBrowserPlus.${command}`), `Registered ${command}`);
+  }
+
+  const firstUri = vscode.Uri.file(path.join(run, 'first')).toString();
+  const secondUri = vscode.Uri.file(path.join(run, 'second')).toString();
+  const root = uri => api.getSnapshot().find(entry => entry.uri === uri);
+  const deadlineWait = async (description, check) => {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (check()) return;
+      await wait(100);
+    }
+    throw new Error(`${description}: ${JSON.stringify(api.getSnapshot())}`);
+  };
+
+  await vscode.commands.executeCommand('fileBrowserPlus.files.focus');
+  await vscode.commands.executeCommand('fileBrowserPlus.refresh');
+  assert.equal(api.getSnapshot().length, 2, 'Multiple workspace roots');
+  assert.equal(root(firstUri).size, 2058, 'Recursive size excludes .git');
+  assert.equal(root(firstUri).files, 2);
+  assert.equal(root(firstUri).folders, 1);
+  assert.equal(root(secondUri).size, 30);
+  console.log('PASS activation, commands, multiple roots, initial totals, default exclusion');
+
+  const added = path.join(run, 'first', 'new.bin');
+  await fs.writeFile(added, Buffer.alloc(123));
+  await deadlineWait('Automatic creation refresh', () => root(firstUri)?.size === 2181);
+  await fs.writeFile(added, Buffer.alloc(456));
+  await deadlineWait('Automatic modification refresh', () => root(firstUri)?.size === 2514);
+  await fs.unlink(added);
+  await deadlineWait('Automatic deletion refresh', () => root(firstUri)?.size === 2058);
+  console.log('PASS automatic create, modify, and delete refresh');
+
+  const settings = vscode.workspace.getConfiguration('fileBrowserPlus');
+  await settings.update('exclude', ['**/.git', '**/nested'], vscode.ConfigurationTarget.Workspace);
+  await deadlineWait('Configuration triggers recalculation', () => root(firstUri)?.size === 10);
+  assert.equal(root(secondUri).size, 30, 'Other root remains correct');
+  console.log('PASS exclusion setting changes');
+
+  await settings.update('autoRefresh', false, vscode.ConfigurationTarget.Workspace);
+  await wait(500);
+  await fs.writeFile(added, Buffer.alloc(50));
+  await wait(1000);
+  assert.equal(root(firstUri).size, 10, 'Auto-refresh can be disabled');
+  await vscode.commands.executeCommand('fileBrowserPlus.refresh');
+  assert.equal(root(firstUri).size, 60, 'Manual refresh works while auto-refresh is disabled');
+  await settings.update('autoRefresh', true, vscode.ConfigurationTarget.Workspace);
+  await fs.writeFile(added, Buffer.alloc(80));
+  await deadlineWait('Re-enabled automatic refresh', () => root(firstUri)?.size === 90);
+  console.log('PASS automatic refresh toggle and manual refresh');
+
+  const inspect = async relativePath => {
+    const uri = vscode.Uri.file(path.join(run, relativePath));
+    await vscode.commands.executeCommand('fileBrowserPlus.inspect', uri);
+    const result = api.getPropertySnapshots().find(value => value.uri === uri.toString());
+    assert.ok(result, `Property panel exists: ${relativePath}`);
+    assert.equal(result.scanning, false);
+    assert.equal(result.error, undefined);
+    assert.ok(result.ctime > 0, 'Creation time is included');
+    assert.ok(result.mtime > 0, 'Modification time is included');
+    return result;
+  };
+  assert.equal((await inspect('first/.git')).size, 9999, 'Explicitly selected .git is fully measured');
+  assert.equal((await inspect('first/nested')).size, 2048, 'Explicitly selected excluded folder is fully measured');
+  assert.equal((await inspect('first')).size, 12137, 'Properties includes all descendants despite workspace exclusions');
+  assert.equal((await inspect('outside/external.txt')).size, 37, 'Properties supports files outside the workspace');
+  assert.equal((await inspect('outside')).size, 48, 'Properties supports outside folders, including .git contents');
+  const panelCount = api.getPropertySnapshots().length;
+  await inspect('outside');
+  assert.equal(api.getPropertySnapshots().length, panelCount, 'Reopening a path reuses its property panel');
+  assert.equal(root(firstUri).size, 90, 'Sidebar keeps applying its exclusion rules');
+  console.log('PASS properties, dates, panel reuse, excluded paths, outside files, and outside folders');
+
+  await settings.update('exclude', ['**/.git'], vscode.ConfigurationTarget.Workspace);
+  const before = new Set(vscode.window.terminals);
+  assert.equal(settings.get('terminal.maxDepth'), 2, 'Default terminal Level is 2');
+  await vscode.commands.executeCommand('fileBrowserPlus.openTreeInTerminal', vscode.Uri.file(path.join(run, 'first')), 2);
+  await deadlineWait('Terminal completes the directory size tree', () => api.getTerminalSnapshots().some(snapshot =>
+    !snapshot.scanning && snapshot.text.includes('large.bin')));
+  const tree = api.getTerminalSnapshots()[0];
+  assert.match(tree.text, /small\.bin/);
+  assert.match(tree.text, /nested\//);
+  assert.ok(tree.text.includes('ignored'), 'Explicit terminal tree includes excluded .git contents');
+  assert.match(tree.text, /Depth 2/);
+  const terminal = vscode.window.terminals.find(value => !before.has(value));
+  assert.ok(terminal, 'Integrated terminal is created');
+  terminal.dispose();
+  await deadlineWait('Closed terminals release their sessions', () => api.getTerminalSnapshots().length === 0);
+  await vscode.commands.executeCommand('fileBrowserPlus.openTreeInTerminal', vscode.Uri.file(path.join(run, 'first', 'small.bin')), 1);
+  await deadlineWait('File selection opens its parent folder tree', () => api.getTerminalSnapshots().some(snapshot =>
+    !snapshot.scanning && snapshot.uri === firstUri && snapshot.text.includes('nested/')));
+  assert.match(api.getTerminalSnapshots()[0].text, /Depth 1/);
+  assert.ok(!api.getTerminalSnapshots()[0].text.includes('large.bin'), 'Level 1 hides deeper files');
+  for (const value of vscode.window.terminals) if (!before.has(value)) value.dispose();
+  console.log('PASS terminal command, explicit Levels, complete totals, file selection, and session cleanup');
+
+  const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(run, 'first', 'small.bin')));
+  await vscode.window.showTextDocument(document);
+  assert.ok(vscode.window.activeTextEditor, 'File can be opened');
+  assert.equal(root(firstUri).errors, 0);
+  await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({ passed: true, snapshot: api.getSnapshot() }, null, 2));
+  console.log('All extension integration checks passed.');
+};

@@ -1,0 +1,3 @@
+# Preserve the original bytes of sample files when checking out on any platform.
+demo/** -text
+*.sh text eol=lf

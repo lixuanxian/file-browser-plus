@@ -1,0 +1,4 @@
+body{font:16px/1.6 system-ui,sans-serif;background:#f3f4e9;color:#17343a;margin:0}
+main{max-width:760px;padding:24px;margin:auto}h1{font-size:2.4em;line-height:1.1}figure{margin:1.5em 0}
+img{display:block;max-width:100%;height:auto;border-radius:8px}figcaption{margin-top:.5em}summary{cursor:pointer}
+audio,video{display:block;max-width:100%}video{max-height:22rem}
