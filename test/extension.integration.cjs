@@ -12,7 +12,7 @@ exports.run = async function () {
   assert.ok(extension, 'Extension is discoverable');
   const api = await extension.activate();
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['refresh', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'newFolder', 'delete', 'permissions']) {
+  for (const command of ['refresh', 'stopScan', 'resumeScan', 'rescan', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'newFolder', 'delete', 'permissions']) {
     assert.ok(commands.includes(`fileBrowserPlus.${command}`), `Registered ${command}`);
   }
 
@@ -36,6 +36,20 @@ exports.run = async function () {
   assert.equal(root(firstUri).folders, 1);
   assert.equal(root(secondUri).size, 30);
   console.log('PASS activation, commands, multiple roots, initial totals, default exclusion');
+
+  await vscode.commands.executeCommand('fileBrowserPlus.stopScan');
+  assert.ok(api.getSnapshot().every(entry => entry.paused && !entry.scanning));
+  const stoppedChange = path.join(run, 'first', 'while-stopped.bin');
+  await fs.writeFile(stoppedChange, Buffer.alloc(17));
+  await wait(800);
+  assert.equal(root(firstUri).size, 2058, 'File events do not restart a stopped scan');
+  await vscode.commands.executeCommand('fileBrowserPlus.resumeScan');
+  assert.equal(root(firstUri).size, 2075, 'Continue scanning incorporates stopped changes');
+  assert.ok(api.getSnapshot().every(entry => !entry.paused && !entry.scanning));
+  await fs.unlink(stoppedChange);
+  await vscode.commands.executeCommand('fileBrowserPlus.rescan');
+  assert.equal(root(firstUri).size, 2058, 'Explicit rescan recalculates current filesystem contents');
+  console.log('PASS stop, file events while stopped, continue scanning, and force rescan');
 
   const added = path.join(run, 'first', 'new.bin');
   await fs.writeFile(added, Buffer.alloc(123));

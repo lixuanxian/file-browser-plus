@@ -71,3 +71,22 @@ test('unsupported and inaccessible entries report failures instead of zero sizes
   await assert.rejects(measureResource(new Uri('/unknown')), /does not expose/);
   await assert.rejects(measureResource(new Uri('/missing')), /unavailable/);
 });
+
+test('local file statistics use native metadata and preserve exact and empty file sizes', async t => {
+  const fs = require('node:fs/promises');
+  const base = path.resolve(__dirname, '../.local/test-runs');
+  await fs.mkdir(base, { recursive: true });
+  const directory = await fs.mkdtemp(path.join(base, 'local-metadata-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, 'bytes.bin'), Buffer.alloc(123));
+  await fs.writeFile(path.join(directory, 'empty'), Buffer.alloc(0));
+  const root = new Uri(directory.replace(/\\/g, '/'));
+  root.scheme = 'file';
+  files = { [root.path]: { type: 2 } };
+  directories = { [root.path]: [['bytes.bin', 1], ['empty', 1]] };
+  statCalls = 0;
+  const result = await measureResource(root);
+  assert.equal(result.size, 123);
+  assert.equal(result.files, 2);
+  assert.equal(statCalls, 1, 'Only the explicitly selected root needs a VS Code stat request');
+});

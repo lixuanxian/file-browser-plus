@@ -4,6 +4,14 @@ Browse folders, play recordings and inspect data in desktop VS Code. Previews wo
 
 Right-click a folder in Explorer and choose **Browse in File Browser Plus**. Click a filename to open it, or choose **Preview File** from its context menu. The Activity Bar tree also shows recursive folder sizes.
 
+## Folder statistics
+
+Use **Stop Scanning** in the sidebar toolbar to pause work, then **Continue Scanning** to resume the retained progress. **Refresh Files** and **Rescan Statistics** force a complete new measurement. Stopping keeps the last complete totals visible; unfinished totals are never presented as complete. If files change while stopped, continuing checks the affected project again.
+
+File changes normally recalculate only affected paths and their ancestors, reusing unchanged subtrees. Local file metadata is measured in the extension host to reduce per-file overhead; provider-backed resources use VS Code's filesystem API. Links are skipped to avoid loops and double counting.
+
+Statistics are cached in VS Code extension storage for the current project (all roots in a multi-root workspace count as one project). Up to **5 projects** are retained, evicting the least recently used. Cached results are fresh for **5 minutes**; older results appear immediately with a cached label while a full scan updates them when the sidebar is visible. Results expire after **24 hours**. File changes and exclusion changes invalidate persisted results, including while automatic refresh is off. A visible sidebar periodically validates results when automatic refresh is enabled. Cache storage is bounded to 24 MiB, and projects exceeding 200,000 entries per root remain available in memory without being persisted. Scan checkpoints are kept for the current window; reopening uses the last complete cached measurement.
+
 ## Listen while browsing
 
 Click an audio filename to play it at the bottom of the folder. Click it again to pause, or choose **Open in tab** to continue at the same position. If VS Code prompts for playback in the new tab, press **Play**. Starting another track pauses the previous player. Videos open in their own tab with seeking, volume and fullscreen controls.

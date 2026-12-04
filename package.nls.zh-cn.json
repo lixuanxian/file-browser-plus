@@ -24,5 +24,8 @@
   "command.preview": "预览文件",
   "command.newFolder": "新建文件夹…",
   "command.permissions": "编辑权限…",
-  "command.delete": "删除…"
+  "command.delete": "删除…",
+  "command.stopScan": "停止扫描",
+  "command.resumeScan": "继续扫描",
+  "command.rescan": "重新扫描统计"
 }

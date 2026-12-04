@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { scanDirectory, ScanCancelled, createExcludeMatcher, sortedChildren } = require('../dist/scanner');
+const { scanDirectory, DirectoryScan, ScanCancelled, createExcludeMatcher, sortedChildren } = require('../dist/scanner');
 const { formatSize, formatPercent } = require('../dist/format');
 
 function fixture({ directories = {}, files = {}, failures = [], delay = 0 } = {}) {
@@ -108,6 +108,82 @@ test('handles file types changing while scanning', async () => {
   assert.equal(result.size, 0);
   assert.equal(result.skipped, 1);
   assert.equal(result.errors, 1);
+});
+
+test('resumes a stopped scan without repeating completed I/O or counting twice', async () => {
+  const names = Array.from({ length: 50 }, (_, i) => `file${i}`);
+  const data = fixture({ directories: { '': names.map(name => [name, 1]) },
+    files: Object.fromEntries(names.map(name => [name, 3])), delay: 1 });
+  const session = new DirectoryScan(data.fs, 'project', { concurrency: 4 });
+  let cancelled = false;
+  await assert.rejects(session.run({ isCancelled: () => cancelled,
+    onProgress: count => { if (count >= 9) cancelled = true; } }), ScanCancelled);
+  const stoppedAt = data.calls.length;
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(data.calls.length, stoppedAt, 'No late work continues after stop settles');
+  assert.ok(stoppedAt < 51);
+  const result = await session.run();
+  assert.equal(result.size, 150);
+  assert.equal(result.files, 50);
+  assert.equal(data.calls.length, 51, 'Each entry is measured once across stop and resume');
+  assert.equal(new Set(data.calls).size, 51);
+  assert.equal((await session.run()).size, 150, 'Repeated completion does not aggregate twice');
+});
+
+test('incremental scans reuse untouched subtrees and refresh changed ancestors', async () => {
+  const data = fixture({ directories: { '': [['src', 2], ['vendor', 2]], src: [['a', 1]],
+    vendor: Array.from({ length: 1000 }, (_, i) => [`f${i}`, 1]) },
+    files: { 'src/a': 10, ...Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`vendor/f${i}`, 2])) } });
+  const previous = await scanDirectory(data.fs, 'project');
+  const firstCalls = data.calls.length;
+  data.calls.length = 0;
+  const result = await scanDirectory({ ...data.fs, stat: async path => path === 'src/a' ? { type: 1, size: 40 } : data.fs.stat(path) },
+    'project', { previous, dirtyPaths: ['src/a'] });
+  assert.equal(result.size, 2040);
+  assert.equal(previous.size, 2010, 'Previous complete result stays immutable');
+  assert.equal(result.children[1], previous.children[1], 'Unchanged directory is reused');
+  assert.deepEqual(data.calls, ['', 'src']);
+  assert.ok(firstCalls > 1000, 'Fixture makes the reduction in filesystem requests meaningful');
+});
+
+test('incremental scans handle added, removed, replaced directories and changed links', async () => {
+  const directories = { '': [['src', 2], ['keep', 1]], src: [['old', 1], ['nested', 2]], 'src/nested': [['old', 1]] };
+  const files = { keep: 5, 'src/old': 10, 'src/nested/old': 20 };
+  const data = fixture({ directories, files });
+  const previous = await scanDirectory(data.fs, 'project');
+  directories.src = [['new', 1], ['nested', 2]];
+  directories['src/nested'] = [['new', 1], ['link', 65]];
+  files['src/new'] = 7;
+  files['src/nested/new'] = 11;
+  data.calls.length = 0;
+  const result = await scanDirectory(data.fs, 'project', { previous, dirtyPaths: ['src'] });
+  assert.equal(result.size, 23);
+  assert.equal(result.files, 3);
+  assert.equal(result.folders, 2);
+  assert.equal(result.skipped, 1);
+  assert.ok(!data.calls.includes('keep'));
+  assert.ok(!data.calls.includes('src/old'));
+});
+
+test('incremental scans retry failed subtrees and full rescans ignore previous totals', async () => {
+  const data = fixture({ directories: { '': [['bad', 2], ['ok', 1]], bad: [['f', 1]] },
+    files: { ok: 4, 'bad/f': 8 }, failures: ['bad'] });
+  const previous = await scanDirectory(data.fs, 'project');
+  const fixed = fixture({ directories: { '': [['bad', 2], ['ok', 1]], bad: [['f', 1]] }, files: { ok: 4, 'bad/f': 8 } });
+  const result = await scanDirectory(fixed.fs, 'project', { previous, dirtyPaths: ['ok'] });
+  assert.equal(result.size, 12);
+  assert.equal(result.errors, 0);
+  fixed.calls.length = 0;
+  await scanDirectory(fixed.fs, 'project', { previous: result, dirtyPaths: [''] });
+  assert.deepEqual(fixed.calls.sort(), ['', 'bad', 'bad/f', 'ok']);
+});
+
+test('wide directory listings and cached subtrees avoid argument and recursion limits', async () => {
+  const children = Array.from({ length: 150000 }, (_, i) => [`f${i}`, 64]);
+  const fs = { readDirectory: async () => children, stat: async () => { throw new Error('Unexpected stat'); } };
+  const previous = await scanDirectory(fs, 'wide', { exclude: [] });
+  const result = await scanDirectory(fs, 'wide', { previous, dirtyPaths: ['missing'], exclude: [] });
+  assert.equal(result.skipped, 150000);
 });
 
 test('scans deep folder trees without recursive stack overflow', async () => {

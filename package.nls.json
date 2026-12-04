@@ -24,5 +24,8 @@
   "command.preview": "Preview File",
   "command.newFolder": "New Folder…",
   "command.permissions": "Edit Permissions…",
-  "command.delete": "Delete…"
+  "command.delete": "Delete…",
+  "command.stopScan": "Stop Scanning",
+  "command.resumeScan": "Continue Scanning",
+  "command.rescan": "Rescan Statistics"
 }

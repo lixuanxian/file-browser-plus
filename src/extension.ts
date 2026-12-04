@@ -17,7 +17,7 @@ function targetUri(value: unknown): vscode.Uri | undefined {
 
 export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel(t('File Browser Plus', '增强文件浏览器'));
-  const explorer = new FileExplorer(output);
+  const explorer = new FileExplorer(output, context.globalState);
   const previews = new Previews(context.extensionUri);
   const browsers = new Map<string, FolderBrowser>();
   const treeTerminals = new Set<TreeSizeTerminal>();
@@ -208,6 +208,9 @@ export function activate(context: vscode.ExtensionContext) {
     { dispose: () => { for (const session of treeTerminals) session.dispose(); } },
     { dispose: () => { for (const properties of propertyPanels.values()) properties.dispose(); } },
     register('refresh', value => explorer.refresh(isEntry(value) ? value : undefined)),
+    register('stopScan', () => explorer.stop()),
+    register('resumeScan', () => explorer.resume()),
+    register('rescan', value => explorer.refresh(isEntry(value) ? value : undefined)),
     register('inspect', inspect),
     register('chooseResource', chooseResource),
     register('openTreeInTerminal', (value, level) => openTreeInTerminal(value, level)),

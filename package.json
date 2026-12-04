@@ -2,7 +2,7 @@
   "name": "file-browser-plus",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "icon": "media/icon.png",
   "publisher": "kgraph-ai",
   "repository": {
@@ -159,6 +159,24 @@
         "title": "%command.newFolder%",
         "category": "%extension.displayName%",
         "icon": "$(new-folder)"
+      },
+      {
+        "command": "fileBrowserPlus.stopScan",
+        "title": "%command.stopScan%",
+        "icon": "$(debug-pause)",
+        "category": "%extension.displayName%"
+      },
+      {
+        "command": "fileBrowserPlus.resumeScan",
+        "title": "%command.resumeScan%",
+        "icon": "$(debug-continue)",
+        "category": "%extension.displayName%"
+      },
+      {
+        "command": "fileBrowserPlus.rescan",
+        "title": "%command.rescan%",
+        "icon": "$(sync)",
+        "category": "%extension.displayName%"
       }
     ],
     "menus": {
@@ -196,6 +214,21 @@
           "command": "fileBrowserPlus.browseFolder",
           "when": "view == fileBrowserPlus.files",
           "group": "1_browse@1"
+        },
+        {
+          "command": "fileBrowserPlus.stopScan",
+          "when": "view == fileBrowserPlus.files && fileBrowserPlus.scanning",
+          "group": "navigation@1.5"
+        },
+        {
+          "command": "fileBrowserPlus.resumeScan",
+          "when": "view == fileBrowserPlus.files && fileBrowserPlus.scanPaused",
+          "group": "navigation@1.5"
+        },
+        {
+          "command": "fileBrowserPlus.rescan",
+          "when": "view == fileBrowserPlus.files",
+          "group": "2_measure@0"
         }
       ],
       "view/item/context": [
