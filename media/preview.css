@@ -84,6 +84,11 @@ canvas{max-width:100%;height:auto;box-shadow:0 1px 6px #0005;background:white}.n
 .document-view p { max-width:82ch; }
 .document-view .office-image { margin:16px auto; }
 .document-view figure { margin:16px 0; text-align:center; }
+.archive-view table { width:100%; }
+.archive-view th { text-align:start; }
+.archive-view th:first-child { width:70%; }
+.archive-view td:first-child { font-family:var(--mono); white-space:pre-wrap; }
+.archive-view td:last-child { text-align:end; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .image-view { max-width:none; }
 .image-stage { display:grid; overflow:auto; margin-top:10px; height:calc(100vh - 165px); background:var(--raised); border:1px solid var(--line); border-radius:6px; }
 .image-stage img { margin:auto; max-height:100%; max-width:100%; object-fit:contain; min-width:0; min-height:0; }

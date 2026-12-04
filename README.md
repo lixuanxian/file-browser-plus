@@ -30,11 +30,15 @@ Try the 720 readings in `demo/data/harbor-log.sqlite`. Search for **Echo sounder
 
 | Files | In the preview |
 | --- | --- |
+| ZIP, 7z, RAR, TAR and compressed TAR | Inspect entry paths, types and uncompressed sizes. The preview accepts archives up to 200 MB (200,000,000 bytes) and lists the first 1,000 entries. |
+| Gzip, bzip2, XZ and Zstandard | Inspect a single compressed file and its original size when available. Use `.tar.*`, TGZ, TBZ2, TXZ or TZST for TAR listings. Compressed streams have a 128 MiB expansion limit. |
 | PDF and PDF-compatible AI | Scroll continuously, select text, jump to a page, or fit the page or width. |
 | JSON | Expand objects and arrays on demand. Files larger than 10 MB open in the text editor. |
 | Images, Photoshop, Sketch, Figma, XD | Fit images to the window or inspect their actual size. Design formats use saved composites or embedded previews. |
 | Word, PowerPoint, WPS, OpenDocument, Markdown, HTML | Read formatted documents, slides and local assets. Markdown includes a linked contents list. |
 | GLB, glTF, OBJ, STL, PLY, FBX | Orbit, zoom and fit the model. |
+
+Archive previews share one tab per VS Code window. Opening another archive replaces the current listing. The extension caches the most recent directory listing in memory for 60 seconds and clears it when you switch archives or the file changes.
 
 Use **Show Properties** for sizes, counts and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
 

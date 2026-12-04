@@ -3,10 +3,10 @@ import { posix } from 'node:path';
 import { runWorker } from './worker';
 import { t } from './text';
 
-export async function readLimited(uri: vscode.Uri, maxMiB: number): Promise<Uint8Array> {
-  const limit = maxMiB * 1024 * 1024;
-  const message = t(`Preview limit: ${maxMiB} MiB.`, `此预览的大小上限为 ${maxMiB} MiB。`);
-  if ((await vscode.workspace.fs.stat(uri)).size > limit) throw new Error(message);
+export async function readLimited(uri: vscode.Uri, maximum: number, unit: 'MiB' | 'MB' = 'MiB', stat?: vscode.FileStat): Promise<Uint8Array> {
+  const limit = maximum * (unit === 'MB' ? 1_000_000 : 1024 * 1024);
+  const message = t(`Preview limit: ${maximum} ${unit}.`, `此预览的大小上限为 ${maximum} ${unit}。`);
+  if ((stat ?? await vscode.workspace.fs.stat(uri)).size > limit) throw new Error(message);
   const bytes = await vscode.workspace.fs.readFile(uri);
   if (bytes.byteLength > limit) throw new Error(message);
   return bytes;

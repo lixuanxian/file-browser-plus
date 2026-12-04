@@ -423,6 +423,7 @@
     "sharp": "^0.35.6",
     "silk-wasm": "^3.7.1",
     "sql.js": "^1.17.0",
+    "streamarchive": "0.2.0",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
     "word-extractor": "^1.0.4",

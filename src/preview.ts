@@ -6,16 +6,19 @@ import { previewKind, type PreviewKind } from './formats';
 import { escapeHtml as e } from './html';
 import { renderHtml, renderMarkdown } from './markup';
 import { t } from './text';
+import { units } from './explorer';
+import { ArchiveListing } from './archive-listing';
 
 import { MediaEndpoint, readLimited } from './playback';
 import { GridSession } from './grid';
 import { fileHeading, gridView, pdfView, label } from './view-shell';
 
 const JSON_LIMIT = 10_000_000;
+const archiveTab = Symbol('archive');
 const isGrid = (kind: PreviewKind, path: string) => ['sqlite','delimited','workbook','parquet'].includes(kind) || /\.(ods|ots)$/i.test(path);
 const openText = (uri: vscode.Uri) => vscode.commands.executeCommand('vscode.openWith', uri, 'default');
 
-export class FilePreview implements vscode.Disposable {
+class FilePreview implements vscode.Disposable {
   private readonly panel: vscode.WebviewPanel;
   private readonly media: vscode.Uri;
   private readonly library: vscode.Uri;
@@ -27,19 +30,20 @@ export class FilePreview implements vscode.Disposable {
   private links: vscode.Uri[] = [];
   private readonly directory: vscode.Uri;
   private pending: AbortController | undefined;
+  private refreshing: Promise<void> | undefined;
   private disposed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners: vscode.Disposable[] = [];
-  constructor(private readonly uri: vscode.Uri, private readonly kind: PreviewKind, extensionUri: vscode.Uri, private readonly offset: number, onClose: () => void) {
+  constructor(private uri: vscode.Uri, private readonly kind: PreviewKind, extensionUri: vscode.Uri, private readonly offset: number,
+    onClose: () => void, private readonly archive: ArchiveListing) {
     this.directory = vscode.Uri.joinPath(uri, '..');
     this.media = vscode.Uri.joinPath(extensionUri, 'media');
     this.library = vscode.Uri.joinPath(extensionUri, 'dist', 'pdfjs');
     this.visuals = vscode.Uri.joinPath(extensionUri, 'dist', 'visuals');
     this.panel = vscode.window.createWebviewPanel('fileBrowserPlus.preview', uri.path.split('/').pop() || uri.path,
       vscode.ViewColumn.Active, { enableScripts: isGrid(kind, uri.path) || ['json','pdf','audio','video','image','model','photoshop','markdown'].includes(kind),
-        localResourceRoots: [this.directory, this.media, this.library, this.visuals], retainContextWhenHidden: true });
-    this.panel.webview.html = this.page('<main role="status" aria-busy="true">' + e(t('Loading…','正在加载…')) + '</main>',
-      `default-src 'none'; style-src ${this.panel.webview.cspSource};`);
+        localResourceRoots: kind === 'archive' ? [this.media] : [this.directory, this.media, this.library, this.visuals], retainContextWhenHidden: true });
+    this.loading();
     if (kind === 'audio' || kind === 'video') {
       this.player = new MediaEndpoint(this.panel.webview, kind === 'video');
       this.listeners.push(this.player);
@@ -61,13 +65,32 @@ export class FilePreview implements vscode.Disposable {
     this.panel.reveal();
     if (this.player) void this.player.send({ type: 'startPlayback', offset });
   }
+  showArchive(uri: vscode.Uri): Promise<void> {
+    this.show();
+    if (this.uri.toString() !== uri.toString()) {
+      this.uri = uri;
+      this.panel.title = posix.basename(uri.path);
+      this.loading();
+    } else if (this.refreshing && !this.pending?.signal.aborted) {
+      return this.refreshing;
+    }
+    clearTimeout(this.timer);
+    return this.refresh();
+  }
+
   changed(uri: vscode.Uri): void {
     if (uri.toString() !== this.uri.toString() || this.disposed) return;
+    if (this.kind === 'archive') this.pending?.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.autoplay = false; void this.refresh(); }, 250);
   }
 
   private resource(uri: vscode.Uri): string { return this.panel.webview.asWebviewUri(uri).toString(); }
+
+  private loading(): void {
+    this.panel.webview.html = this.page('<main role="status" aria-busy="true">' + e(t('Loading…','正在加载…')) + '</main>',
+      `default-src 'none'; style-src ${this.panel.webview.cspSource};`);
+  }
 
   private page(content: string, policy: string, className = ''): string {
     const css = e(this.resource(vscode.Uri.joinPath(this.media, 'preview.css')));
@@ -77,7 +100,13 @@ export class FilePreview implements vscode.Disposable {
       <body class="${className}">${content}</body></html>`;
   }
 
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    const job = this.render();
+    this.refreshing = job;
+    return job.finally(() => { if (this.refreshing === job) this.refreshing = undefined; });
+  }
+
+  private async render(): Promise<void> {
     if (this.disposed) return;
     this.pending?.abort();
     this.grid = undefined;
@@ -101,9 +130,14 @@ export class FilePreview implements vscode.Disposable {
     const name = e(this.uri.path.split('/').pop() || this.uri.path);
     const nonce = randomBytes(18).toString('base64');
     const ext = posix.extname(this.uri.path).slice(1).toLowerCase();
-    const heading = fileHeading(this.uri.path.split('/').pop() || this.uri.path, ext);
+    const format = /\.tar\.(?:gz|bz2|xz|zst)$/i.exec(this.uri.path)?.[0].slice(1) ?? ext;
+    const heading = fileHeading(this.uri.path.split('/').pop() || this.uri.path, format);
     const js = (file: string) => '<script nonce="' + nonce + '" src="' + e(this.resource(vscode.Uri.joinPath(this.media, file))) + '"></script>';
     const trusted = base + ` script-src 'nonce-${nonce}';`;
+    if (this.kind === 'archive') {
+      const html = await this.archive.read(this.uri, units(), signal);
+      return this.page('<main class="archive-view">' + heading + html + '</main>', base);
+    }
     if (isGrid(this.kind, this.uri.path)) {
       const bytes = await readLimited(this.uri, ['sqlite','parquet'].includes(this.kind) ? 64 : 32);
       signal.throwIfAborted();
@@ -199,30 +233,59 @@ export class FilePreview implements vscode.Disposable {
 }
 
 export class Previews implements vscode.Disposable {
-  private readonly panels = new Map<string, FilePreview>();
+  private readonly panels = new Map<string | symbol, FilePreview>();
+  private readonly archive = new ArchiveListing();
+  private archiveRequest = 0;
+  private disposed = false;
   private readonly events: vscode.Disposable[];
   constructor(private readonly extensionUri: vscode.Uri) {
     const watcher = vscode.workspace.createFileSystemWatcher('**/*');
-    const changed = (uri: vscode.Uri) => this.panels.get(uri.toString())?.changed(uri);
+    const changed = (uri: vscode.Uri) => {
+      const isArchive = previewKind(uri.path) === 'archive';
+      if (isArchive) this.archive.invalidate(uri);
+      this.panels.get(isArchive ? archiveTab : uri.toString())?.changed(uri);
+    };
     this.events = [watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed),
       vscode.workspace.onDidSaveTextDocument(doc => changed(doc.uri))];
   }
-  async open(uri: vscode.Uri, offset?: number): Promise<void> {
+  async open(uri: vscode.Uri, offset?: number, browseDirectory?: (uri: vscode.Uri) => Promise<void>): Promise<void> {
+    if (this.disposed) return;
     const kind = previewKind(uri.path);
+    // Commands resolve directories asynchronously. A slower provider must not override a later archive selection.
+    const request = kind === 'archive' ? ++this.archiveRequest : undefined;
+    if (browseDirectory) {
+      const superseded = () => this.disposed || (request !== undefined && request !== this.archiveRequest);
+      let stat: vscode.FileStat;
+      try { stat = await vscode.workspace.fs.stat(uri); }
+      catch (error) {
+        if (superseded()) return;
+        if (kind === 'archive') this.archive.invalidate(uri);
+        throw error;
+      }
+      if (superseded()) return;
+      if (stat.type & vscode.FileType.Directory) return browseDirectory(uri);
+    }
     if (!kind) { await vscode.commands.executeCommand('vscode.open', uri); return; }
     if (kind === 'json' && (await vscode.workspace.fs.stat(uri)).size > JSON_LIMIT) { await openText(uri); return; }
-    const key = uri.toString();
+    const key = kind === 'archive' ? archiveTab : uri.toString();
     let panel = this.panels.get(key);
-    if (panel) { panel.show(offset); return; }
-    else {
-      panel = new FilePreview(uri, kind, this.extensionUri, offset ?? 0, () => this.panels.delete(key));
-      this.panels.set(key, panel);
+    if (panel) {
+      if (kind === 'archive') return panel.showArchive(uri);
+      panel.show(offset);
+      return;
     }
+    panel = new FilePreview(uri, kind, this.extensionUri, offset ?? 0, () => {
+      this.panels.delete(key);
+      if (key === archiveTab) this.archiveRequest++;
+    }, this.archive);
+    this.panels.set(key, panel);
     await panel.refresh();
   }
   dispose(): void {
+    this.disposed = true;
     for (const d of this.events) d.dispose();
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
+    this.archive.dispose();
   }
 }

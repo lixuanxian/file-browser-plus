@@ -179,8 +179,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
     if (!uri) return;
     if (action === 'preview') {
-      if ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) await browse(uri);
-      else await previews.open(uri);
+      await previews.open(uri, undefined, browse);
     } else {
       if (action === 'newFolder' && !((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) uri = vscode.Uri.joinPath(uri, '..');
       await manage(action, uri);

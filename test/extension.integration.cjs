@@ -143,6 +143,23 @@ exports.run = async function () {
     }
   }
   console.log('PASS exact JSON size boundary and text-editor fallback');
+  const archiveNames = ['harbor.tar.gz', 'harbor.zip', 'harbor.7z', 'harbor.rar'];
+  const openArchive = name => vscode.commands.executeCommand('fileBrowserPlus.preview',
+    vscode.Uri.joinPath(extension.extensionUri, 'demo', 'archives', name));
+  const allTabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs);
+  const archiveTabs = () => allTabs().filter(tab => tab.input instanceof vscode.TabInputWebview && archiveNames.includes(tab.label));
+  await openArchive('harbor.tar.gz');
+  await deadlineWait('Archive command opens the preview tab', () => archiveTabs().length === 1);
+  await vscode.commands.executeCommand('workbench.action.newGroupRight');
+  await Promise.all(['harbor.zip', 'harbor.7z', 'harbor.rar'].map(openArchive));
+  await deadlineWait('Only the latest archive is open across all groups', () =>
+    archiveTabs().length === 1 && vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'harbor.rar');
+  assert.ok(allTabs().some(tab => tab.label === 'at-limit.json'), 'The independent JSON preview stays open');
+  await vscode.window.tabGroups.close(archiveTabs()[0]);
+  await deadlineWait('Closing releases the archive tab', () => archiveTabs().length === 0);
+  await openArchive('harbor.rar');
+  await deadlineWait('The closed archive can be reopened', () => archiveTabs().length === 1);
+  console.log('PASS single archive preview across editor groups, concurrent opens and reopening');
   await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({ passed: true, snapshot: api.getSnapshot() }, null, 2));
   console.log('All extension integration checks passed.');
 };

@@ -11,8 +11,9 @@ export function runWorker<T>(name: string, data: object, signal: AbortSignal, ti
       signal.removeEventListener('abort', abort);
       clearTimeout(timer);
       worker.removeAllListeners();
-      void worker.terminate().catch(() => undefined);
-      if (error) reject(error); else resolve(result as T);
+      void worker.terminate().catch(() => undefined).then(() => {
+        if (error) reject(error); else resolve(result as T);
+      });
     }
     signal.addEventListener('abort', abort, { once: true });
     worker.once('message', message => 'error' in message ? finish(new Error(String(message.error))) : finish(undefined, message.result));

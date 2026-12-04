@@ -11,6 +11,8 @@
 !dist/grid-worker.cjs
 !dist/media-worker.cjs
 !dist/document-worker.cjs
+!dist/archive-worker.cjs
+!dist/streamarchive.wasm
 !dist/visuals/*.js
 !dist/visuals/draco/*
 !dist/*-core.wasm

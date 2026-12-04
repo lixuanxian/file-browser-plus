@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { Worker } = require('node:worker_threads');
+const { gzipSync, gunzipSync } = require('node:zlib');
 const { previewKind } = require('../dist/formats');
 const { renderMarkdown, renderHtml, localAsset } = require('../dist/markup');
 const demo = path.resolve(__dirname, '../demo');
@@ -146,6 +147,85 @@ test('search and page navigation reach rows and columns beyond the first batch',
 test('design archives return an embedded PNG from the real Sketch sample', async () => {
   const html = await document('design/depth-chart.sketch');
   assert.match(html,/data:image\/png;base64,iVBOR/);
+});
+
+function archive(name, bytes, zh = false) {
+  assert.equal(previewKind(name), 'archive');
+  return worker('archive-worker', { name, bytes, zh });
+}
+const archiveSample = ext => fs.readFileSync(path.join(demo, 'archives', 'harbor.' + ext));
+
+test('the bundled archive reader lists paths and original sizes across containers and TAR filters', async () => {
+  for (const [name, bytes] of [
+    ...['zip', '7z', 'rar', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst'].map(ext => ['harbor.' + ext, archiveSample(ext)]),
+    ['harbor.TAR', gunzipSync(archiveSample('tar.gz'))], ['harbor.TGZ', archiveSample('tar.gz')],
+    ['harbor.TBZ', archiveSample('tar.bz2')], ['harbor.tbz2', archiveSample('tar.bz2')],
+    ['harbor.TXZ', archiveSample('tar.xz')], ['harbor.tzst', archiveSample('tar.zst')]
+  ]) {
+    const html = await archive(name, bytes);
+    assert.match(html, /2 entries/, name);
+    assert.match(html, /data\/stations\.csv<\/bdi><\/td><td>File<\/td><td>112 B/, name);
+    assert.match(html, /data\/survey\.json<\/bdi><\/td><td>File<\/td><td>248 B/, name);
+  }
+});
+
+test('standalone compressed files show their filename and expanded size', async () => {
+  for (const [suffix, bytes] of [
+    ['gz', gzipSync('Channel')],
+    ['bz2', Buffer.from('QlpoOTFBWSZTWTwJECAAAAAFAAgAIkUgACIYaDALSDMLuSKcKEgeBIgQAA==', 'base64')],
+    ['xz', Buffer.from('/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQAGQ2hhbm5lbAAAMlTxSYdY0ugAAR8HFi64cx+2830BAAAAAARZWg==', 'base64')],
+    ['zst', Buffer.from('KLUv/SAHOQAAQ2hhbm5lbA==', 'base64')]
+  ]) {
+    const html = await archive('readings.txt.' + suffix, bytes, true);
+    assert.match(html, /共 1 个条目/);
+    assert.match(html, /readings\.txt<\/bdi><\/td><td>文件<\/td><td>7 B/);
+  }
+  assert.match(await archive('empty.gz', gzipSync('')), />0 B</);
+  assert.match(await archive('words.txt.gz', gzipSync('one\ntwo\n')), /words\.txt.*>8 B</);
+  assert.match(await archive('zeros.bin.gz', gzipSync(Buffer.alloc(1024))), /zeros\.bin.*>1 KiB</);
+});
+
+test('empty archives and unreadable headers have distinct messages', async () => {
+  const emptyZip = Buffer.concat([Buffer.from('504b0506', 'hex'), Buffer.alloc(18)]);
+  assert.match(await archive('empty.zip', emptyZip), /This archive is empty/);
+  assert.match(await archive('empty.tar', Buffer.alloc(1024), true), /压缩包为空/);
+  for (const name of ['bad.zip', 'bad.gz', 'bad.tar.gz', 'bad.rar', 'bad.7z']) {
+    await assert.rejects(archive(name, Buffer.from('ordinary text')), /Cannot read the archive/);
+  }
+  await assert.rejects(archive('truncated.rar', archiveSample('rar').subarray(0, 30), true), /无法读取压缩包目录/);
+  await assert.rejects(archive('invalid.tgz', gzipSync('single file')), /Cannot read the archive/);
+});
+
+function tarHeader(path, type = '0', size = 0) {
+  const header = Buffer.alloc(512);
+  header.write(path);
+  header.write(size.toString(8).padStart(11, '0'), 124);
+  header.fill(32, 148, 156);
+  header.write(type, 156);
+  header.write('ustar', 257);
+  header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0', 148);
+  return header;
+}
+
+test('archive paths stay inert and folders and links retain their types', async () => {
+  const tar = Buffer.concat([tarHeader('资料/', '5'), tarHeader('资料/<b>&.txt'), tarHeader('link', '2'), Buffer.alloc(1024)]);
+  const html = await archive('paths.tar', tar);
+  assert.match(html, /资料\/<\/bdi><\/td><td>Folder/);
+  assert.match(html, /资料\/&lt;b&gt;&amp;\.txt/);
+  assert.match(html, />Link</);
+  assert.doesNotMatch(html, /<b>|href=/);
+});
+
+test('archive preview reports listing and compressed TAR expansion limits', async () => {
+  const headers = Array.from({ length: 1000 }, (_, i) => tarHeader('entry-' + i));
+  const end = Buffer.alloc(1024);
+  const full = await archive('all.tar', Buffer.concat([...headers, end]));
+  assert.match(full, />1000 entries</);
+  const partial = await archive('more.tar', Buffer.concat([...headers, tarHeader('extra-entry'), end]));
+  assert.match(partial, /Showing the first 1000 entries/);
+  assert.doesNotMatch(partial, /extra-entry/);
+  const largeEntry = tarHeader('large.bin', '0', 129 * 1024 * 1024);
+  await assert.rejects(archive('large.tgz', gzipSync(Buffer.concat([largeEntry, end]))), /128 MiB preview limit/);
 });
 
 for (const file of ['design/soundings.fig','design/soundings.xd']) {

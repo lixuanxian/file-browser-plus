@@ -13,7 +13,7 @@ async function notices(inputs) {
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     blocks.push(manifest.name + ' ' + manifest.version + ' — ' + JSON.stringify(manifest.license || manifest.licenses));
     for (const file of await fs.readdir(directory)) {
-      if (/^(licen[cs]e|copying|notice)([.-].*)?$/i.test(file)) {
+      if (/^(licen[cs]e|copying|notice|third-party-licenses)([.-].*)?$/i.test(file)) {
         const full = path.join(directory, file);
         if ((await fs.stat(full)).isFile()) blocks.push(await fs.readFile(full, 'utf8'));
       }
@@ -36,6 +36,10 @@ async function build() {
   const plans = [
     { ...backend, entryPoints: ['src/extension.ts'], outfile: 'dist/file-browser-plus.cjs', external: ['vscode'] },
     { ...backend, entryPoints: ['src/document-worker.mjs'], outfile: 'dist/document-worker.cjs' },
+    { ...backend, entryPoints: ['src/archive-worker.mjs'], outfile: 'dist/archive-worker.cjs',
+      // Emscripten locates its adjacent WASM module using the worker's URL.
+      define: { 'import.meta.url': 'archiveWorkerUrl' },
+      banner: { js: "const archiveWorkerUrl = require('node:url').pathToFileURL(__filename).href;" } },
     { ...backend, entryPoints: ['src/grid-worker.mjs'], outfile: 'dist/grid-worker.cjs' },
     { ...backend, entryPoints: ['src/media-worker.cjs'], outfile: 'dist/media-worker.cjs' },
     { ...shared, entryPoints: ['src/web/model.js','src/web/photoshop.js'], platform: 'browser', format: 'esm', target: 'chrome128', outdir: 'dist/visuals' }
@@ -49,6 +53,7 @@ async function build() {
     await fs.cp(path.join(pdf, name), path.join(target, name), { recursive: true });
   }
   await Promise.all([
+    fs.copyFile(require.resolve('streamarchive/lib/wasm/streamarchive.wasm'), 'dist/streamarchive.wasm'),
     fs.copyFile(require.resolve('@ffmpeg/core/wasm'), 'dist/ffmpeg-core.wasm'),
     fs.copyFile(require.resolve('sql.js/dist/sql-wasm.wasm'), 'dist/sql-wasm.wasm'),
     fs.copyFile(path.join(path.dirname(require.resolve('silk-wasm')),'silk.wasm'), 'dist/silk.wasm')

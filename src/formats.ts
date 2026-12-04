@@ -17,6 +17,7 @@ const formats = {
   sqlite: ['sqlite', 'sqlite3', 'db'],
   photoshop: ['psd', 'psb'],
   designArchive: ['sketch', 'fig', 'xd'],
+  archive: ['zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'xz', 'zst', 'tgz', 'tbz', 'tbz2', 'txz', 'tzst'],
   model: ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx']
 } as const;
 

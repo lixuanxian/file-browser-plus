@@ -10,6 +10,7 @@ Open this folder in VS Code, then choose the File Browser Plus Activity Bar icon
 | [Audio](audio/) | Play a three-note chime, including the Opus, SILK and Tencent-style AUD voice notes, plus CAF and 3GA recordings. |
 | [Video](video/) | The moving test chart can be played and scrubbed. The chat-message MP4 also contains an audio track. |
 | [Two-page PDF](pdf/survey.pdf) | Page two gives the North, Pier and Channel readings. |
+| [Archives](archives/) | Open the same survey as ZIP, 7z, RAR or compressed TAR. Each lists `data/stations.csv` and `data/survey.json` with their original sizes. |
 | [Design](design/) | PSD and PSB contain a 720 × 420 composite. The Sketch document contains the same chart on its artboard and in its saved preview. The Figma and XD artboards contain editable bars for the three stations. |
 | [Models](models/) | Orbit the five-vertex harbor marker. The glTF file references its sibling marker.bin. Compare the FBX, Draco and Meshopt versions of the same marker. |
 | [Data](data/) | Compare CSV, TSV and Parquet, expand the station array in survey.json, or page through the 720 synthetic observations in harbor-log.sqlite. Search for “Echo sounder” with full database search enabled to find the stations table. |
