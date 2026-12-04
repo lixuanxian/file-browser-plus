@@ -35,3 +35,5 @@ Use **Show Properties** for sizes, counts and permissions, or **Open Tree Size i
 Install the VSIX using **Extensions → … → Install from VSIX…** in VS Code 1.96 or later. [GitHub Releases](https://github.com/lixuanxian/file-browser-plus/releases)
 
 With Node.js 24, run `npm ci`, then `npm test` and `npm run test:extension`. Press **F5** to launch the development host. `npm run package` writes the VSIX to `.local/artifacts/`.
+
+Maintainers can set up GitHub Actions and release a version using the [Marketplace publishing guide](docs/publishing.md).

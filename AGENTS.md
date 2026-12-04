@@ -1,6 +1,6 @@
 # File Browser Plus contributor guide
 
-File Browser Plus is a TypeScript extension for desktop VS Code. Open this directory as the workspace. The extension ID is `kgraph.file-browser-plus`. Commands, views and settings use `fileBrowserPlus`.
+File Browser Plus is a TypeScript extension for desktop VS Code. Open this directory as the workspace. The extension ID is `kgraph-ai.file-browser-plus`. Commands, views and settings use `fileBrowserPlus`.
 
 - Write code, comments, logs and documentation in English. Use Chinese for conversation and progress updates. Keep the English and Simplified Chinese UI strings in sync.
 - Use `npm ci` followed by `npm test`. Run `npm run test:extension` for command or filesystem changes and `npm run package` for changes affecting shipped files. F5 launches the development host.

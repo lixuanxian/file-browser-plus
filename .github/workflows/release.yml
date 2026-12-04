@@ -10,6 +10,8 @@ jobs:
   release:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write
     steps:
@@ -22,6 +24,7 @@ jobs:
           node-version: 24
 
       - name: Resolve release version
+        id: version
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tag="$GITHUB_REF_NAME"
@@ -33,6 +36,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
       - run: npm test
@@ -57,3 +61,32 @@ jobs:
           fi
           gh release create "$tag" ".local/artifacts/file-browser-plus-$VERSION.vsix" \
             --verify-tag --title "$tag" --generate-notes
+
+  marketplace:
+    name: Publish to Marketplace
+    needs: release
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+
+      - name: Download the VSIX from the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --pattern "file-browser-plus-$VERSION.vsix" --dir "$RUNNER_TEMP"
+
+      - name: Publish the VSIX
+        run: npx --no-install vsce publish --oidc --packagePath "$RUNNER_TEMP/file-browser-plus-$VERSION.vsix"

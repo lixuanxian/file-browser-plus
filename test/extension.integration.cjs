@@ -8,7 +8,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 exports.run = async function () {
   const run = process.env.FILE_BROWSER_PLUS_TEST_RUN;
   assert.ok(run, 'Expected isolated test fixture path');
-  const extension = vscode.extensions.getExtension('kgraph.file-browser-plus');
+  const extension = vscode.extensions.getExtension('kgraph-ai.file-browser-plus');
   assert.ok(extension, 'Extension is discoverable');
   const api = await extension.activate();
   const commands = await vscode.commands.getCommands(true);
