@@ -29,12 +29,64 @@ function document(file, extra={}) {
     ext: path.extname(file).slice(1), zh: false, ...extra });
 }
 
-test('file dispatch recognizes current formats regardless of case and leaves legacy Office in the editor', () => {
+test('new document previews expose the content and structure of the sample files', async () => {
+  const cases = {
+    'documents/survey.eml': ['Survey Team','crew@example.org','West pier','stations.csv'],
+    'documents/survey.msg': ['Harbor survey','crew@example.org','Observe the west pier'],
+    'documents/field-notes.rtf': ['<strong>Harbor survey</strong>','<em>High water'],
+    'documents/guide.epub': ['href="#chapter-1"','id="chapter-0"','Follow the channel buoy'],
+    'documents/route.drawio': ['West pier','<ellipse','<polyline'],
+    'documents/route.vsdx': ['<path','West pier','Buoy'],
+    'documents/survey.ofd': ['viewBox="0 0 160 90"','<path','West pier'],
+    'iwork/survey.numbers': ['<table>','<td>12</td>'],
+    'iwork/survey.pages': ['Soundings at the west pier'],
+    'iwork/survey.key': ['1. Harbor survey','2. Tide chart','High water']
+  };
+  for (const [file, values] of Object.entries(cases)) {
+    const html = await document(file);
+    for (const value of values) assert.ok(html.includes(value), file+' should contain '+value);
+  }
+  const first = await document('documents/scan.tiff');
+  const last = await document('documents/scan.tiff',{page:99});
+  assert.match(first,/Page 1 \/ 2/);
+  assert.match(last,/Page 2 \/ 2/);
+  assert.notEqual(first.match(/base64,([^"]+)/)[1],last.match(/base64,([^"]+)/)[1]);
+});
+
+test('template engines infer nested variables, render editable JSON and resolve local partials', async () => {
+  const render = (ext, source, extra = {}) => worker('template-worker',{ext,source,...extra});
+  const ejs = await render('ejs',fs.readFileSync(path.join(demo,'templates/station.ejs'),'utf8'));
+  assert.match(ejs.html,/<li>Sample name<\/li>/);
+  assert.equal(JSON.parse(ejs.json).showStations,true);
+  for (const [ext, source] of [['hbs','{{#each items}}{{title}}{{/each}}'],['mustache','{{#items}}{{title}}{{/items}}']]) {
+    assert.equal((await render(ext,source)).html,'Sample title');
+    assert.equal((await render(ext,source,{variables:'{"items":[{"title":"A"},{"title":"B"}]}'})).html,'AB');
+    assert.equal((await render(ext,'{{> card}}',{partials:{['card.'+ext]:'{{name}}'}})).html,'Sample name');
+  }
+  const source = '<%- include("parts/card") %>';
+  assert.equal((await render('ejs',source,{partials:{'parts/card.ejs':'<%- include("text") %>','parts/text.ejs':'<%= user.name %>'}})).html,'Sample name');
+  assert.match((await render('ejs',source)).error,/Unknown partial/);
+  assert.equal((await render('ejs','<%= typeof process %> / <%= typeof require %>',{variables:'{}'})).html,'undefined / undefined');
+  const invalid = await render('ejs','<%= title %>',{variables:'{'});
+  assert.equal(invalid.json,'{');
+  assert.ok(invalid.error);
+});
+
+test('HTML mail leaves external images and active content out of the reading pane', async () => {
+  const bytes = Buffer.from('Subject: Reading pane\r\nContent-Type: text/html; charset=utf-8\r\n\r\n' +
+    '<p>West pier</p><img src="https://example.org/pixel.png"><script>unused()</script>');
+  const html = await worker('document-worker',{kind:'email',ext:'eml',bytes});
+  assert.match(html,/<p>West pier<\/p>/);
+  assert.doesNotMatch(html,/pixel\.png|unused|<script/i);
+});
+
+test('file dispatch recognizes current and binary Office formats regardless of case', () => {
   for (const [file, kind] of Object.entries({ 'A.OPUS':'audio','A.SILK':'audio','A.GLB':'model','A.PSB':'photoshop','A.JSON':'json',
     'A.DPS':'presentation','A.XLTM':'workbook','A.ODT':'opendocument','A.sqlite3':'sqlite','A.Parquet':'parquet' })) {
     assert.equal(previewKind(file), kind);
   }
-  for (const ext of ['doc','xls','ppt','sxw','sxc','sxi']) assert.equal(previewKind('a.'+ext), undefined);
+  for (const [ext, kind] of Object.entries({ DOC:'word', XLS:'workbook', PPT:'presentation' })) assert.equal(previewKind('a.'+ext), kind);
+  for (const ext of ['sxw','sxc','sxi']) assert.equal(previewKind('a.'+ext), undefined);
 });
 
 test('Markdown renders stable heading links, table, code and local images', () => {
@@ -97,11 +149,11 @@ test('static HTML resolves local media and strips automatic playback', () => {
 
 for (const file of ['office/survey.docx','office/briefing.pptx','openoffice/field-notes.odt',
   'openoffice/briefing.odp','openoffice/stations.odg',
-  'wps/harbor.wps','wps/briefing.dps']) {
+  'wps/harbor.wps','wps/briefing.dps','office/survey.doc','office/briefing.ppt']) {
   test('packaged document reader displays ' + file, async () => {
     const html = await document(file);
     assert.match(html, /Channel/);
-    if (/pptx|odp|dps/.test(file)) {
+    if (/ppt|odp|dps/.test(file)) {
       assert.equal(html.match(/<section>/g).length, 2);
       assert.ok(html.indexOf('Harbor survey') < html.indexOf('Channel'));
     }
@@ -109,7 +161,7 @@ for (const file of ['office/survey.docx','office/briefing.pptx','openoffice/fiel
 }
 
 for (const file of ['data/stations.csv','data/stations.tsv','data/stations.parquet','data/survey.sqlite',
-  'office/soundings.xlsx','office/soundings.xlsb','openoffice/stations.ods','wps/soundings.et']) {
+  'office/soundings.xlsx','office/soundings.xls','office/soundings.xlsb','openoffice/stations.ods','wps/soundings.et']) {
   test('paged reader preserves values in ' + file, async () => {
     const result = await gridFile(file, {query:'Channel', full:true});
     assert.ok(result.rows.flat().includes('Channel'));
@@ -149,11 +201,62 @@ test('design archives return an embedded PNG from the real Sketch sample', async
   assert.match(html,/data:image\/png;base64,iVBOR/);
 });
 
-function archive(name, bytes, zh = false) {
+async function archive(name, bytes, zh = false) {
   assert.equal(previewKind(name), 'archive');
-  return worker('archive-worker', { name, bytes, zh });
+  const index = await worker('archive-worker', { name, bytes, zh });
+  return require('../dist/archive-index').archiveTable(index,'binary',zh);
 }
 const archiveSample = ext => fs.readFileSync(path.join(demo, 'archives', 'harbor.' + ext));
+
+test('member extraction returns the selected bytes from every supported container', async () => {
+  const expected = fs.readFileSync(path.join(demo, 'data', 'stations.csv'));
+  for (const ext of ['zip', '7z', 'rar', 'tar', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst']) {
+    const data = { name: 'harbor.' + ext, bytes: ext === 'tar' ? gunzipSync(archiveSample('tar.gz')) : archiveSample(ext) };
+    const { entries } = await worker('archive-worker', data);
+    const index = entries.findIndex(entry => entry.path === 'data/stations.csv');
+    assert.ok(index >= 0, ext);
+    const result = await worker('archive-worker', { ...data, member: { index, path: entries[index].path } });
+    assert.deepEqual(Buffer.from(result), expected, ext);
+  }
+});
+
+test('standalone filters return the entire file even when it also looks like an empty TAR', async () => {
+  const expected = Buffer.alloc(1024);
+  const inputs = {
+    gz: gzipSync(expected),
+    bz2: Buffer.from('QlpoOTFBWSZTWXT1rfcAAARAAMAAAAggADCAKmlFrDi7kinChIOnrW+4', 'base64'),
+    xz: Buffer.from('/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4AP/AAtdAABv/f//o7d/RjIAAAAMJ2kgl2N4wwABJ4AIAAAALnmurbHEZ/sCAAAAAARZWg==', 'base64'),
+    zst: Buffer.from('KLUv/WAAA00AABAAAAEA+yuABQ==', 'base64')
+  };
+  for (const [ext, bytes] of Object.entries(inputs)) {
+    const result = await worker('archive-worker', { name: 'data.bin.' + ext, bytes, member: { index: 0, path: 'data.bin' } });
+    assert.deepEqual(Buffer.from(result), expected, ext);
+  }
+});
+
+test('opening a doubly compressed standalone file preserves the inner compressed member', async () => {
+  const inner = gzipSync('Channel');
+  const data = { name: 'reading.txt.gz.gz', bytes: gzipSync(inner) };
+  const member = { index: 0, path: 'reading.txt.gz' };
+  const { entries } = await worker('archive-worker', data);
+  assert.equal(entries[0].size, inner.length);
+  const result = await worker('archive-worker', { ...data, member });
+  assert.deepEqual(Buffer.from(result), inner);
+});
+
+test('archive selection checks the index and path and only offers eligible files', async () => {
+  const { archiveTable, maxMemberSize } = require('../dist/archive-index');
+  const paths = ['visible.txt', '../outside.txt', '/root.txt', 'C:\\drive.txt', 'secret.txt', 'shortcut', 'large.bin'];
+  const entries = paths.map((path, i) => ({
+    path, type: i === 5 ? 'link' : 'file', encrypted: i === 4, size: i === 6 ? maxMemberSize + 1 : 1
+  }));
+  const html = archiveTable({ entries, truncated: false }, 'binary', false);
+  assert.deepEqual(Array.from(html.matchAll(/data-entry="(\d+)"/g), match => match[1]), ['0']);
+  const bytes = Buffer.concat([tarHeader('listed.txt'), tarHeader('linked.txt', '2'), Buffer.alloc(1024)]);
+  for (const member of [{ index: 0, path: 'elsewhere.txt' }, { index: 1, path: 'linked.txt' }, { index: 3, path: 'listed.txt' }]) {
+    await assert.rejects(worker('archive-worker', { name: 'bundle.tar', bytes, member }), /member is unavailable/);
+  }
+});
 
 test('the bundled archive reader lists paths and original sizes across containers and TAR filters', async () => {
   for (const [name, bytes] of [
@@ -164,8 +267,8 @@ test('the bundled archive reader lists paths and original sizes across container
   ]) {
     const html = await archive(name, bytes);
     assert.match(html, /2 entries/, name);
-    assert.match(html, /data\/stations\.csv<\/bdi><\/td><td>File<\/td><td>112 B/, name);
-    assert.match(html, /data\/survey\.json<\/bdi><\/td><td>File<\/td><td>248 B/, name);
+    assert.match(html, /data\/stations\.csv<\/bdi><\/button><\/td><td>File<\/td><td>112 B/, name);
+    assert.match(html, /data\/survey\.json<\/bdi><\/button><\/td><td>File<\/td><td>248 B/, name);
   }
 });
 
@@ -178,7 +281,7 @@ test('standalone compressed files show their filename and expanded size', async 
   ]) {
     const html = await archive('readings.txt.' + suffix, bytes, true);
     assert.match(html, /共 1 个条目/);
-    assert.match(html, /readings\.txt<\/bdi><\/td><td>文件<\/td><td>7 B/);
+    assert.match(html, /readings\.txt<\/bdi><\/button><\/td><td>文件<\/td><td>7 B/);
   }
   assert.match(await archive('empty.gz', gzipSync('')), />0 B</);
   assert.match(await archive('words.txt.gz', gzipSync('one\ntwo\n')), /words\.txt.*>8 B</);

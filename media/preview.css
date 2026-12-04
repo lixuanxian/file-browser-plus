@@ -88,6 +88,8 @@ canvas{max-width:100%;height:auto;box-shadow:0 1px 6px #0005;background:white}.n
 .archive-view th { text-align:start; }
 .archive-view th:first-child { width:70%; }
 .archive-view td:first-child { font-family:var(--mono); white-space:pre-wrap; }
+.archive-entry { background:transparent; border:0; padding:0; color:var(--vscode-textLink-foreground); font:inherit; text-align:start; white-space:inherit; overflow-wrap:anywhere; }
+.archive-entry:hover, .archive-entry:focus-visible { background:transparent; color:var(--vscode-textLink-activeForeground); text-decoration:underline; }
 .archive-view td:last-child { text-align:end; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .image-view { max-width:none; }
 .image-stage { display:grid; overflow:auto; margin-top:10px; height:calc(100vh - 165px); background:var(--raised); border:1px solid var(--line); border-radius:6px; }
@@ -103,3 +105,8 @@ canvas{max-width:100%;height:auto;box-shadow:0 1px 6px #0005;background:white}.n
 .textLayer span { font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height)); transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size))); }
 .textLayer .markedContent { display:contents; }
 .textLayer ::selection { background:#3388ff60; }
+.template-view { display:flex; flex-direction:column; gap:.7rem; height:100vh; box-sizing:border-box; }
+.template-view summary { cursor:pointer; }
+.template-view textarea { display:block; width:100%; min-height:9em; max-height:40vh; resize:vertical; box-sizing:border-box; background:var(--vscode-input-background); color:var(--vscode-input-foreground); font-family:var(--vscode-editor-font-family); }
+.template-view iframe { flex:1; width:100%; min-height:10rem; border:0; background:white; }
+.diagram-label { display:grid; align-content:center; text-align:center; height:100%; font:14px system-ui; color:#17212b; overflow:hidden; }

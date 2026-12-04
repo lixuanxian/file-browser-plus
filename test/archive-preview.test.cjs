@@ -3,8 +3,10 @@ const { test } = require('node:test');
 const Module = require('node:module');
 const { posix } = require('node:path');
 const { gzipSync } = require('node:zlib');
+const { zipSync } = require('fflate');
 
-const vscode = { workspace: {}, window: {}, Uri: {}, env: { language: 'en' }, ViewColumn: { Active: 1 }, FileType: { Directory: 2 } };
+const vscode = { workspace: {}, window: {}, Uri: {}, env: { language: 'en' }, ViewColumn: { Active: 1 }, FileType: { File:1, Directory: 2 },
+  EventEmitter: class { event = () => disposable(); dispose() {} } };
 const load = Module._load;
 Module._load = function (request, ...args) {
   return request === 'vscode' ? vscode : load.call(this, request, ...args);
@@ -26,16 +28,23 @@ function fixture(t) {
     stat: async () => stat,
     readFile: async target => { reads.push(target.path); return gzipSync(target.path); }
   };
-  let changed;
+  let changed, provider;
   vscode.workspace = {
     fs, getConfiguration: () => ({ get: (_, fallback) => fallback }),
+    registerFileSystemProvider(_, value) { provider = value; return disposable(); },
+    onDidOpenTextDocument: disposable, onDidCloseTextDocument: disposable,
     onDidSaveTextDocument: disposable,
     createFileSystemWatcher: () => ({
       ...disposable(), onDidChange(fn) { changed = fn; return disposable(); },
       onDidDelete: disposable, onDidCreate: disposable
     })
   };
-  vscode.Uri = { joinPath: (base, ...parts) => uri(posix.join(base.path, ...parts)) };
+  vscode.Uri = {
+    from: parts => ({ ...parts, toString: () => parts.scheme + '://' + parts.authority + parts.path }),
+    joinPath: (base, ...parts) => uri(posix.join(base.path, ...parts))
+  };
+  vscode.FileSystemError = Object.fromEntries(['FileNotFound', 'FileNotADirectory', 'Unavailable', 'NoPermissions']
+    .map(code => [code, () => new Error(code)]));
   vscode.window = { createWebviewPanel: (_, title) => {
     let onClose;
     const panel = {
@@ -48,8 +57,50 @@ function fixture(t) {
   } };
   const previews = new Previews(uri('/extension'));
   t.after(() => previews.dispose());
-  return { previews, panels, reads, fs, stat, changed: target => changed(target) };
+  return { previews, panels, reads, fs, stat, provider, changed: target => changed(target) };
 }
+
+function directory(files, size) {
+  return { mtime: 1, size, truncated: false, entries: Object.entries(files).map(([path, bytes]) =>
+    ({ path, size: bytes.length, type: 'file', encrypted: false })) };
+}
+
+test('nested previews retain their parent archives after the listing closes and release them on close', async t => {
+  const { fs, stat, provider } = fixture(t);
+  const files = { 'data/result.txt': Buffer.from('first'), 'data/./result.txt': Buffer.from('second'), 'empty': Buffer.alloc(0) };
+  const inner = zipSync(files);
+  const outerFiles = { 'inside.zip': inner };
+  const outer = zipSync(outerFiles);
+  fs.readFile = async () => outer;
+  stat.size = outer.length;
+  const archive = uri('/outside.zip');
+  const parent = provider.attach(archive, directory(outerFiles, outer.length));
+  const inside = parent.member(0);
+  const child = provider.attach(inside, directory(files, inner.length));
+  parent.dispose();
+  assert.equal(provider.parent(inside), archive);
+  const first = child.member(0), second = child.member(1);
+  assert.equal(provider.parent(first), inside);
+  assert.equal(first.path, second.path);
+  assert.notEqual(first.authority, second.authority);
+  const folder = vscode.Uri.from({ ...first, path: '/data' });
+  assert.deepEqual(provider.readDirectory(folder), [['result.txt', vscode.FileType.File]]);
+  assert.equal((await provider.stat(folder)).type, vscode.FileType.Directory);
+  assert.throws(() => provider.writeFile(first, Buffer.from('edit')), /NoPermissions/);
+  assert.equal((await provider.readFile(child.member(2))).length, 0);
+  const lease = provider.retain(first);
+  child.dispose();
+  const bytes = await provider.readFile(first);
+  assert.equal(Buffer.from(bytes).toString(), 'first');
+  bytes.fill(0);
+  assert.equal(Buffer.from(await provider.readFile(first)).toString(), 'first');
+  assert.equal(Buffer.from(await provider.readFile(second)).toString(), 'second');
+  stat.mtime++;
+  await assert.rejects(provider.readFile(second), /Unavailable/);
+  lease.dispose();
+  await assert.rejects(provider.readFile(first), /FileNotFound/);
+  await assert.rejects(provider.readFile(inside), /FileNotFound/);
+});
 
 test('rapid archive selections share one tab and wait for uncancellable provider reads', async t => {
   const { previews, panels, reads, fs } = fixture(t);

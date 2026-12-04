@@ -2,7 +2,7 @@ import * as CFB from 'cfb';
 import WordExtractor from 'word-extractor';
 import { escapeHtml as e } from './html';
 
-const invalid = () => new Error('The WPS presentation structure is incomplete or unsupported.');
+const invalid = () => new Error('The binary presentation structure is incomplete or unsupported.');
 function record(bytes, offset, limit = bytes.length) {
   if (!Number.isInteger(offset) || offset < 0 || offset + 8 > limit) throw invalid();
   const flags = bytes.readUInt16LE(offset);

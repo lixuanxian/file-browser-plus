@@ -28,17 +28,32 @@ Try the 720 readings in `demo/data/harbor-log.sqlite`. Search for **Echo sounder
 
 ## More previews
 
+### Preview a template with sample data
+
+Right-click an EJS, Handlebars or Mustache file and choose **Preview File**. The first render fills in sample values for common variables, nested properties and lists. Expand **Preview variables** to edit the JSON object, then choose **Render preview**. **Generate sample data** resets the values for the current template. Edits apply to the preview tab only.
+
+Templates render offline in a bounded JavaScript interpreter. Static relative EJS includes and named Handlebars/Mustache partials can use same-format files inside the template folder. Application helpers, runtime-selected partial files and server APIs are outside the preview. Local styles and images in the rendered HTML use the same resource rules as HTML previews.
+
 | Files | In the preview |
 | --- | --- |
-| ZIP, 7z, RAR, TAR and compressed TAR | Inspect entry paths, types and uncompressed sizes. The preview accepts archives up to 200 MB (200,000,000 bytes) and lists the first 1,000 entries. |
-| Gzip, bzip2, XZ and Zstandard | Inspect a single compressed file and its original size when available. Use `.tar.*`, TGZ, TBZ2, TXZ or TZST for TAR listings. Compressed streams have a 128 MiB expansion limit. |
+| ZIP, 7z, RAR, TAR and compressed TAR | Click a file to open it in its usual viewer. Open a nested archive in the same tab and choose **Back to archive** to return one level. |
+| Gzip, bzip2, XZ and Zstandard | Click the single file to preview its expanded content. Use `.tar.*`, TGZ, TBZ2, TXZ or TZST for TAR listings. |
 | PDF and PDF-compatible AI | Scroll continuously, select text, jump to a page, or fit the page or width. |
 | JSON | Expand objects and arrays on demand. Files larger than 10 MB open in the text editor. |
 | Images, Photoshop, Sketch, Figma, XD | Fit images to the window or inspect their actual size. Design formats use saved composites or embedded previews. |
 | Word, PowerPoint, WPS, OpenDocument, Markdown, HTML | Read formatted documents, slides and local assets. Markdown includes a linked contents list. |
+| Office 97–2003 | Read paragraphs in DOC, inspect sheets in XLS, and read slide text in PPT. |
+| EML and Outlook MSG | Read message headers and body, and see attachment names. |
+| RTF and EPUB | Read styled text and tables. EPUB follows the spine order and offers a chapter index for the first 100 chapters. |
+| OFD | View page text, paths, templates and supported raster images. Complex graphics and signature seals may be omitted. |
+| draw.io and Visio VSDX | Inspect diagram pages, shapes, labels and connectors. Custom stencils and advanced visual effects may appear simplified. |
+| TIFF scans | Flip through pages. Each page is decoded on demand, up to 16 megapixels. |
+| Pages, Numbers and Keynote | Read modern iWork text, tables and slide content from single files or directory packages. A saved thumbnail can provide a fallback. |
 | GLB, glTF, OBJ, STL, PLY, FBX | Orbit, zoom and fit the model. |
 
-Archive previews share one tab per VS Code window. Opening another archive replaces the current listing. The extension caches the most recent directory listing in memory for 60 seconds and clears it when you switch archives or the file changes.
+Archive members open read-only, without extracting files to disk. A Markdown image, a CSV link or a template partial can resolve to another file in the same archive. Plain text opens in the VS Code text editor. Open file tabs remain usable after you close the archive listing.
+
+The shared archive tab lists the first 1,000 entries of archives up to 200 MB (200,000,000 bytes). Individual members, standalone streams and compressed TAR expansion have a 128 MiB limit. Encrypted entries and links can appear in the listing but cannot be opened. If an archive changes, reopen it to browse the updated files.
 
 Use **Show Properties** for sizes, counts and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
 

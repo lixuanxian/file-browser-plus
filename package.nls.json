@@ -1,5 +1,5 @@
 {
-  "extension.description": "Browse folders, manage files and permissions, and preview Office documents, media, design files, 3D models and data.",
+  "extension.description": "Browse folders, manage files and permissions, and preview documents, email, templates, media, designs, 3D models and data.",
   "extension.displayName": "File Browser Plus",
   "view.welcome": "Open a workspace or browse a folder.\n[Open Folder](command:vscode.openFolder)\n[Browse Any Folder](command:fileBrowserPlus.browseFolder)",
   "command.refresh": "Refresh Files",

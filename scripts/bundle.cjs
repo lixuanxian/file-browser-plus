@@ -13,10 +13,13 @@ async function notices(inputs) {
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     blocks.push(manifest.name + ' ' + manifest.version + ' — ' + JSON.stringify(manifest.license || manifest.licenses));
     for (const file of await fs.readdir(directory)) {
-      if (/^(licen[cs]e|copying|notice|third-party-licenses)([.-].*)?$/i.test(file)) {
+      if (/^(licen[cs]e|copying|notice|third-party-(?:licenses|notices))([.-].*)?$/i.test(file)) {
         const full = path.join(directory, file);
         if ((await fs.stat(full)).isFile()) blocks.push(await fs.readFile(full, 'utf8'));
       }
+    }
+    if (manifest.name === 'cupertino-files') {
+      blocks.push(await fs.readFile(path.join(directory, 'LICENSES', 'BSD-3-Clause-lzfse.txt'), 'utf8'));
     }
   }
   await fs.writeFile('dist/THIRD-PARTY.txt', blocks.join('\n\n'));
@@ -36,6 +39,7 @@ async function build() {
   const plans = [
     { ...backend, entryPoints: ['src/extension.ts'], outfile: 'dist/file-browser-plus.cjs', external: ['vscode'] },
     { ...backend, entryPoints: ['src/document-worker.mjs'], outfile: 'dist/document-worker.cjs' },
+    { ...backend, entryPoints: ['src/template-worker.mjs'], outfile: 'dist/template-worker.cjs' },
     { ...backend, entryPoints: ['src/archive-worker.mjs'], outfile: 'dist/archive-worker.cjs',
       // Emscripten locates its adjacent WASM module using the worker's URL.
       define: { 'import.meta.url': 'archiveWorkerUrl' },
@@ -45,7 +49,14 @@ async function build() {
     { ...shared, entryPoints: ['src/web/model.js','src/web/photoshop.js'], platform: 'browser', format: 'esm', target: 'chrome128', outdir: 'dist/visuals' }
   ];
   const results = await Promise.all(plans.map(plan => esbuild.build(plan)));
-  await notices(Object.assign({}, ...results.map(r => r.metafile.inputs)));
+  const engineInputs = {};
+  await fs.mkdir('dist/templates', { recursive: true });
+  for (const [name, file] of Object.entries({ejs:'ejs.min.js',handlebars:'dist/handlebars.min.js',mustache:'mustache.min.js'})) {
+    const source = path.join(path.dirname(require.resolve(name + '/package.json')), file);
+    await fs.copyFile(source, 'dist/templates/' + name + '.js');
+    engineInputs[path.relative('.',source).split(path.sep).join('/')] = {};
+  }
+  await notices(Object.assign(engineInputs, ...results.map(r => r.metafile.inputs)));
   for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
     await fs.copyFile(path.join(pdf, 'legacy', 'build', name), path.join(target, name));
   }

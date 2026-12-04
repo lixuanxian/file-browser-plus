@@ -1,5 +1,5 @@
 {
-  "extension.description": "浏览文件夹，管理文件和权限，预览办公文档、音视频、设计稿、3D 模型及数据。",
+  "extension.description": "浏览文件夹，管理文件和权限，预览文档、邮件、模板、音视频、设计稿、3D 模型及数据。",
   "extension.displayName": "增强文件浏览器",
   "view.welcome": "打开工作区或浏览任意文件夹。\n[打开文件夹](command:vscode.openFolder)\n[浏览任意文件夹](command:fileBrowserPlus.browseFolder)",
   "command.refresh": "刷新文件列表",

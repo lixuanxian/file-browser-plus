@@ -11,17 +11,25 @@ const MiB = 1024 * 1024;
 const maxSections = 100;
 const numbered = (number: number) => String(number + 1);
 
-class Parts {
+export class Parts {
   private totalBytes = 0;
   private readonly entries = new Map<string, Entry>();
   constructor(private readonly zip: ZipFile) {}
 
-  async index(): Promise<void> {
+  async index(expandedLimit?: number): Promise<void> {
     if (this.zip.entryCount > 12000) throw new Error('This document has too many archive entries.');
-    for await (const entry of this.zip.eachEntry()) this.entries.set(entry.fileName, entry);
+    let expanded = 0;
+    for await (const entry of this.zip.eachEntry()) {
+      expanded += entry.uncompressedSize;
+      if (expandedLimit !== undefined && (entry.isEncrypted() || expanded > expandedLimit))
+        throw new Error('Encrypted or oversized document archive.');
+      this.entries.set(entry.fileName, entry);
+    }
   }
 
   has(name: string): boolean { return this.entries.has(name); }
+
+  names(): Iterable<string> { return this.entries.keys(); }
 
   async read(name: string): Promise<Buffer> {
     const entry = this.entries.get(name);
@@ -41,12 +49,13 @@ class Parts {
     return Buffer.concat(chunks);
   }
 
-  async xml(name: string): Promise<Document> {
+  async xml(name: string, xhtml = false): Promise<Document> {
     const bytes = await this.read(name);
     const charset = bytes[0] === 0xff ? 'utf-16le' : bytes[0] === 0xfe ? 'utf-16be' : 'utf-8';
-    const xml = new TextDecoder(charset, { fatal: true }).decode(bytes);
+    let xml = new TextDecoder(charset, { fatal: true }).decode(bytes);
+    if (xhtml) xml = xml.replace(/<!DOCTYPE\s+html(?:\s+(?:PUBLIC\s+["'][^"']*["']\s+["'][^"']*["']|SYSTEM\s+["'][^"']*["']))?\s*>/i,'');
     if (/<!DOCTYPE/i.test(xml)) throw new Error('Document type declarations are unsupported.');
-    return new DOMParser({ onError: onErrorStopParsing }).parseFromString(xml, 'application/xml');
+    return new DOMParser({ onError: onErrorStopParsing }).parseFromString(xml, xhtml ? 'application/xhtml+xml' : 'application/xml');
   }
 
   async relationships(source: string): Promise<Map<string, { path: string; type: string }>> {

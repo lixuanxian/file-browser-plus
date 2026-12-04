@@ -1,0 +1,6 @@
+<mxfile><diagram name="Station route"><mxGraphModel><root>
+  <mxCell id="0"/><mxCell id="1" parent="0"/>
+  <mxCell id="pier" value="West pier" style="rounded=1;fillColor=#d8ece9" vertex="1" parent="1"><mxGeometry x="20" y="30" width="130" height="54" as="geometry"/></mxCell>
+  <mxCell id="buoy" value="Channel buoy" style="ellipse;fillColor=#dce5f7" vertex="1" parent="1"><mxGeometry x="235" y="30" width="150" height="54" as="geometry"/></mxCell>
+  <mxCell id="route" edge="1" parent="1" source="pier" target="buoy"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>

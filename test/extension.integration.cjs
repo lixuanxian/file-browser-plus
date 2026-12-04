@@ -143,12 +143,35 @@ exports.run = async function () {
     }
   }
   console.log('PASS exact JSON size boundary and text-editor fallback');
+  const previewFixture = async (uri) => {
+    await vscode.commands.executeCommand('fileBrowserPlus.preview', uri);
+    await deadlineWait('File opens in its preview tab', () => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab?.label === path.basename(uri.fsPath) && tab.input instanceof vscode.TabInputWebview;
+    });
+  };
+  await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','templates','station.ejs'));
+  for (const name of ['scan.tiff','survey.eml','route.vsdx','guide.epub','survey.ofd']) {
+    await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','documents',name));
+  }
+  const bundle = vscode.Uri.file(path.join(run,'outside','directory.pages'));
+  const { unzipSync } = require('fflate');
+  const packageFiles = unzipSync(await fs.readFile(path.join(extension.extensionPath,'demo','iwork','survey.pages')));
+  for (const [name, bytes] of Object.entries(packageFiles)) {
+    if (name.endsWith('/')) continue;
+    const member = vscode.Uri.joinPath(bundle,...name.split('/'));
+    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(member,'..'));
+    await vscode.workspace.fs.writeFile(member,bytes);
+  }
+  await previewFixture(bundle);
+  console.log('PASS document and template preview commands, including an iWork directory package');
   const archiveNames = ['harbor.tar.gz', 'harbor.zip', 'harbor.7z', 'harbor.rar'];
   const openArchive = name => vscode.commands.executeCommand('fileBrowserPlus.preview',
     vscode.Uri.joinPath(extension.extensionUri, 'demo', 'archives', name));
   const allTabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs);
   const archiveTabs = () => allTabs().filter(tab => tab.input instanceof vscode.TabInputWebview && archiveNames.includes(tab.label));
   await openArchive('harbor.tar.gz');
+  assert.equal(vscode.workspace.fs.isWritableFileSystem('file-browser-plus-archive'), false);
   await deadlineWait('Archive command opens the preview tab', () => archiveTabs().length === 1);
   await vscode.commands.executeCommand('workbench.action.newGroupRight');
   await Promise.all(['harbor.zip', 'harbor.7z', 'harbor.rar'].map(openArchive));

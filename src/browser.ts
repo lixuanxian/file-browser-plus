@@ -6,6 +6,7 @@ import { units } from './explorer';
 import { t } from './text';
 import { protectedRoot } from './management';
 import { previewKind } from './formats';
+import { isIworkPackage } from './iwork-package';
 
 import { MediaEndpoint } from './playback';
 
@@ -157,7 +158,7 @@ export class FolderBrowser implements vscode.Disposable {
     if (!row) return;
     const uri = vscode.Uri.joinPath(this.current, row.name);
     if (value.action === 'open') {
-      if (row.directory) await this.navigate(uri);
+      if (row.directory && !(previewKind(uri.path) === 'iwork' && await isIworkPackage(uri))) await this.navigate(uri);
       else if (previewKind(uri.path) === 'audio') {
         if (uri.toString() !== this.track?.toString()) this.player.select(uri);
         this.track = uri;
