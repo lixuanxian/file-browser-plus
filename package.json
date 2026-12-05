@@ -2,7 +2,7 @@
   "name": "file-browser-plus",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "icon": "media/icon.png",
   "publisher": "kgraph-ai",
   "repository": {
@@ -143,6 +143,11 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "fileBrowserPlus.previewWith",
+        "title": "%command.previewWith%",
+        "category": "%extension.displayName%"
+      },
+      {
         "command": "fileBrowserPlus.permissions",
         "title": "%command.permissions%",
         "category": "%extension.displayName%",
@@ -263,6 +268,11 @@
           "group": "1_open@0"
         },
         {
+          "command": "fileBrowserPlus.previewWith",
+          "when": "view == fileBrowserPlus.files && viewItem == fileBrowserPlusFile",
+          "group": "1_open@1"
+        },
+        {
           "command": "fileBrowserPlus.newFolder",
           "when": "view == fileBrowserPlus.files && viewItem != fileBrowserPlusFile",
           "group": "2_manage@0"
@@ -300,12 +310,22 @@
           "group": "navigation@90"
         },
         {
+          "command": "fileBrowserPlus.previewWith",
+          "when": "resourceScheme != untitled && !explorerResourceIsFolder",
+          "group": "navigation@91"
+        },
+        {
           "command": "fileBrowserPlus.permissions",
           "when": "resourceScheme == file",
           "group": "9_fileBrowserPlus@1"
         }
       ],
       "editor/title/context": [
+        {
+          "command": "fileBrowserPlus.previewWith",
+          "when": "resourceScheme != untitled",
+          "group": "navigation@91"
+        },
         {
           "command": "fileBrowserPlus.openTreeInTerminal",
           "when": "resourceScheme != untitled",

@@ -12,7 +12,7 @@ exports.run = async function () {
   assert.ok(extension, 'Extension is discoverable');
   const api = await extension.activate();
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['refresh', 'stopScan', 'resumeScan', 'rescan', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'newFolder', 'delete', 'permissions']) {
+  for (const command of ['refresh', 'stopScan', 'resumeScan', 'rescan', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'previewWith', 'newFolder', 'delete', 'permissions']) {
     assert.ok(commands.includes(`fileBrowserPlus.${command}`), `Registered ${command}`);
   }
 
@@ -151,6 +151,9 @@ exports.run = async function () {
     });
   };
   await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','templates','station.ejs'));
+  for (const name of ['survey.sqlite','stations.csv','stations.parquet']) {
+    await previewFixture(vscode.Uri.joinPath(extension.extensionUri, 'demo', 'data', name));
+  }
   for (const name of ['scan.tiff','survey.eml','route.vsdx','guide.epub','survey.ofd']) {
     await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','documents',name));
   }

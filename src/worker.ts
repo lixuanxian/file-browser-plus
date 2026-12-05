@@ -1,6 +1,10 @@
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
+export class ExpandedSizeError extends Error {
+  constructor(message: string, readonly size: number) { super(message); }
+}
+
 export function runWorker<T>(name: string, data: object, signal: AbortSignal, timeoutMs = 20000): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -16,7 +20,11 @@ export function runWorker<T>(name: string, data: object, signal: AbortSignal, ti
       });
     }
     signal.addEventListener('abort', abort, { once: true });
-    worker.once('message', message => 'error' in message ? finish(new Error(String(message.error))) : finish(undefined, message.result));
+    worker.once('message', message => {
+      if (typeof message.expandedSize === 'number') finish(new ExpandedSizeError(message.error, message.expandedSize));
+      else if ('error' in message) finish(new Error(String(message.error)));
+      else finish(undefined, message.result);
+    });
     worker.once('error', finish);
     worker.once('exit', code => finish(new Error('The preview reader exited (' + code + ').')));
   });

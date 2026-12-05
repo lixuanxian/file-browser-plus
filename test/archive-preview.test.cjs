@@ -6,12 +6,15 @@ const { gzipSync } = require('node:zlib');
 const { zipSync } = require('fflate');
 
 const vscode = { workspace: {}, window: {}, Uri: {}, env: { language: 'en' }, ViewColumn: { Active: 1 }, FileType: { File:1, Directory: 2 },
-  EventEmitter: class { event = () => disposable(); dispose() {} } };
+  EventEmitter: class { event = () => disposable(); dispose() {} }, CancellationError: class extends Error {} };
 const load = Module._load;
 Module._load = function (request, ...args) {
   return request === 'vscode' ? vscode : load.call(this, request, ...args);
 };
 const { Previews } = require('../dist/preview');
+const { readPreviewFile } = require('../dist/preview-read');
+const { readArchive } = require('../dist/archive-listing');
+const { previewLimit } = require('../dist/preview-limit');
 Module._load = load;
 
 const uri = path => ({ path, toString: () => 'virtual:' + path });
@@ -61,7 +64,7 @@ function fixture(t) {
 }
 
 function directory(files, size) {
-  return { mtime: 1, size, truncated: false, entries: Object.entries(files).map(([path, bytes]) =>
+  return { mtime: 1, size, bytesRead: size, format: 'zip', truncated: false, entries: Object.entries(files).map(([path, bytes]) =>
     ({ path, size: bytes.length, type: 'file', encrypted: false })) };
 }
 
@@ -162,4 +165,76 @@ test('a delayed command lookup cannot replace a later archive opened from the fo
   assert.equal(panels.length, 1);
   assert.equal(panels[0].title, 'final.gz');
   assert.deepEqual(reads, [third.path]);
+});
+
+test('available memory lowers the 200 MB default, and oversized reads require approval for each operation', async t => {
+  assert.equal(previewLimit(4_000_000_000), 200_000_000);
+  assert.equal(previewLimit(400_000_000), 50_000_000);
+  assert.equal(previewLimit(NaN), 200_000_000);
+  const { fs, stat, reads } = fixture(t);
+  const signal = new AbortController().signal;
+  const prompts = [];
+  let approve = false;
+  vscode.window.showWarningMessage = async (message, options, proceed) => {
+    prompts.push([message, options.detail]);
+    return approve ? proceed : undefined;
+  };
+  await assert.rejects(readPreviewFile(first, signal, 99), vscode.CancellationError);
+  assert.equal(reads.length, 0);
+  assert.match(prompts[0][1], /100 B/);
+  approve = true;
+  await readPreviewFile(first, signal, 99);
+  assert.equal(reads.length, 1);
+  stat.size = 0;
+  fs.readFile = async () => Buffer.alloc(100);
+  approve = false;
+  await assert.rejects(readPreviewFile(second, signal, 99), vscode.CancellationError);
+  assert.equal(prompts.length, 3);
+  stat.size = 100;
+  await readPreviewFile(second, signal, 100);
+  assert.equal(prompts.length, 3);
+});
+
+test('Preview With opens a renamed archive and honors subsequent format choices and cancellation', async t => {
+  const { previews, panels, fs } = fixture(t);
+  const target = uri('/backup.json');
+  fs.readFile = async () => zipSync({ 'readme.txt': Buffer.from('hello') });
+  let format = 'archive';
+  vscode.window.showQuickPick = async items => items.find(item => item.format === format);
+  await previews.openWith(target);
+  assert.match(panels[0].webview.html, /readme\.txt/);
+  format = 'rar';
+  await previews.openWith(target);
+  assert.match(panels[0].webview.html, /Cannot read the archive/);
+  format = undefined;
+  await previews.openWith(target);
+  assert.equal(panels.length, 1);
+  format = 'tsv';
+  fs.readFile = async () => Buffer.from('x\ty\n1\t2');
+  await previews.openWith(target);
+  assert.match(panels[1].webview.html, /class="format">TSV/);
+  format = 'markdown';
+  await previews.openWith(target);
+  assert.match(panels[2].webview.html, /class="format">MARKDOWN/);
+});
+
+test('expanded data can be approved independently for listings and member reads', async t => {
+  fixture(t);
+  const target = uri('/renamed');
+  const signal = new AbortController().signal;
+  const input = { bytes: gzipSync('some words in a stream') };
+  let prompts = 0, approve = false;
+  vscode.window.showWarningMessage = async (_, options, proceed) => {
+    prompts++;
+    assert.match(options.detail, /Expanded data/);
+    return approve ? proceed : undefined;
+  };
+  await assert.rejects(readArchive(input, target, 'gz', signal, 4), vscode.CancellationError);
+  approve = true;
+  const listing = await readArchive(input, target, 'gz', signal, 4);
+  const path = listing.entries[0].path;
+  assert.equal(path, 'renamed.out');
+  const result = await readArchive(input, target, 'gz', signal, 4, { index: 0, path });
+  assert.equal(Buffer.from(result).toString(), 'some words in a stream');
+  assert.equal(prompts, 3);
 });

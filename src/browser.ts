@@ -10,7 +10,7 @@ import { isIworkPackage } from './iwork-package';
 
 import { MediaEndpoint } from './playback';
 
-type Action = 'preview' | 'inspect' | 'delete' | 'newFolder';
+type Action = 'preview' | 'previewWith' | 'inspect' | 'delete' | 'newFolder';
 interface Row { name: string; directory: boolean; kind: string; size?: number; modified?: number; displaySize?: string; }
 const label = (uri: vscode.Uri) => uri.path.replace(/\/$/, '').split('/').pop() || uri.fsPath;
 
@@ -47,7 +47,7 @@ export class FolderBrowser implements vscode.Disposable {
       ${btn('back','Back','后退')}${btn('forward','Forward','前进')}${btn('up','Up','上一级')}${btn('refresh','Refresh','刷新')}
       </nav><nav id="crumbs" aria-label="${e(t('Path', '路径'))}"></nav></header>
       <main><div class="tools"><input type="search" id="filter" aria-label="${e(t('Filter by name','按名称筛选'))}" placeholder="${e(t('Filter by name…','按名称筛选…'))}">
-      ${btn('newFolder','New folder','新建文件夹')}${btn('inspect','Properties','属性')}${btn('delete','Delete','删除')}</div>
+      ${btn('previewWith','Preview With…','选择预览方式…')}${btn('newFolder','New folder','新建文件夹')}${btn('inspect','Properties','属性')}${btn('delete','Delete','删除')}</div>
       <p role="status" id="status"></p><table><thead><tr><th><button data-sort="name">${t('Name','名称')}</button></th>
       <th>${t('Type','类型')}</th><th><button data-sort="size">${t('Size','大小')}</button></th>
       <th><button data-sort="modified">${t('Modified','修改时间')}</button></th></tr></thead><tbody id="rows"></tbody></table>
@@ -165,7 +165,8 @@ export class FolderBrowser implements vscode.Disposable {
         await this.panel.webview.postMessage({ type: 'inlineAudio', track: uri.toString(), name: row.name,
           url: this.panel.webview.asWebviewUri(uri).toString() });
       } else await this.action('preview', uri);
-    } else if (value.action === 'inspect' || value.action === 'delete') await this.action(value.action, uri);
+    } else if (value.action === 'previewWith' && !row.directory) await this.action('previewWith', uri);
+    else if (value.action === 'inspect' || value.action === 'delete') await this.action(value.action, uri);
   }
 
   dispose(): void {

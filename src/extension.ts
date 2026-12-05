@@ -150,6 +150,7 @@ export function activate(context: vscode.ExtensionContext) {
     else {
       browser = new FolderBrowser(root, uri, context.extensionUri, async (action, target, offset) => {
         if (action === 'preview') return previews.open(target, offset);
+        if (action === 'previewWith') return previews.openWith(target);
         if (action === 'inspect') return inspect(target);
         return manage(action, target);
       }, () => browsers.delete(key));
@@ -168,17 +169,19 @@ export function activate(context: vscode.ExtensionContext) {
     await explorer.refresh(undefined, false);
   }
 
-  async function onTarget(value: unknown, action: 'newFolder' | 'permissions' | 'delete' | 'preview'): Promise<void> {
+  async function onTarget(value: unknown, action: 'newFolder' | 'permissions' | 'delete' | 'preview' | 'previewWith'): Promise<void> {
     let uri = targetUri(value);
     if (!uri) {
       if (action === 'newFolder') uri = await chooseFolder();
       else {
-        const selection = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFiles: true, canSelectFolders: action !== 'preview' });
+        const selection = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFiles: true, canSelectFolders: action !== 'preview' && action !== 'previewWith' });
         uri = selection?.[0];
       }
     }
     if (!uri) return;
-    if (action === 'preview') {
+    if (action === 'previewWith') {
+      if (!((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) await previews.openWith(uri);
+    } else if (action === 'preview') {
       await previews.open(uri, undefined, browse);
     } else {
       if (action === 'newFolder' && !((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) uri = vscode.Uri.joinPath(uri, '..');
@@ -200,6 +203,7 @@ export function activate(context: vscode.ExtensionContext) {
     register('browse', browse),
     register('browseFolder', async () => { const uri = await chooseFolder(); if (uri) await browse(uri); }),
     register('preview', value => onTarget(value, 'preview')),
+    register('previewWith', value => onTarget(value, 'previewWith')),
     register('newFolder', value => onTarget(value, 'newFolder')),
     register('delete', value => onTarget(value, 'delete')),
     register('permissions', value => onTarget(value, 'permissions')),

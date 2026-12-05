@@ -2,7 +2,6 @@ import { posix } from 'node:path';
 import { formatSize, terminalText, type UnitSystem } from './format';
 import { escapeHtml as e } from './html';
 
-export const maxMemberSize = 128 * 1024 * 1024;
 export const maxArchiveEntries = 1000;
 export interface ArchiveEntry {
   path: string;
@@ -25,7 +24,7 @@ export function memberPath(path: string): string | undefined {
 }
 
 export function readableEntry(entry: ArchiveEntry): boolean {
-  return entry.type === 'file' && !entry.encrypted && (entry.size ?? 0) <= maxMemberSize && !!memberPath(entry.path);
+  return entry.type === 'file' && !entry.encrypted && !!memberPath(entry.path);
 }
 
 export function archiveTable(index: ArchiveIndex, units: UnitSystem, zh: boolean): string {
@@ -45,9 +44,8 @@ export function archiveTable(index: ArchiveIndex, units: UnitSystem, zh: boolean
       : text;
     const type = types[entry.type] + (entry.encrypted ? label(' (encrypted)', '（已加密）') : '');
     const size = entry.type === 'file' && entry.size !== null ? formatSize(entry.size, units) : '—';
-    const limit =
-      entry.type === 'file' && (entry.size ?? 0) > maxMemberSize ? label(' (over 128 MiB)', '（超过 128 MiB）') : '';
-    return '<tr><td>' + path + '</td><td>' + type + '</td><td>' + size + limit + '</td></tr>';
+    const choose = readableEntry(entry) ? '<button type="button" data-preview-with="' + i + '">' + label('Preview With…', '选择预览方式…') + '</button>' : '';
+    return '<tr><td>' + path + '</td><td>' + type + '</td><td>' + size + '</td><td>' + choose + '</td></tr>';
   });
   const summary = index.truncated
     ? label('Showing the first ' + count + ' entries.', '仅显示前 ' + count + ' 个条目。')
@@ -61,7 +59,7 @@ export function archiveTable(index: ArchiveIndex, units: UnitSystem, zh: boolean
     label('Type', '类型') +
     '</th><th scope="col">' +
     label('Uncompressed size', '原始大小') +
-    '</th></tr></thead><tbody>' +
+    '</th><th scope="col">' + label('Preview', '预览') + '</th></tr></thead><tbody>' +
     rows.join('') +
     '</tbody></table></div>'
   );

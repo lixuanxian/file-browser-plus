@@ -4,6 +4,8 @@ Browse folders, play recordings and inspect data in desktop VS Code. Previews wo
 
 Right-click a folder in Explorer and choose **Browse in File Browser Plus**. Click a filename to open it, or choose **Preview File** from its context menu. The Activity Bar tree also shows recursive folder sizes.
 
+For a missing or misleading extension, choose **Preview With…** in Explorer, the File Browser Plus tree, the folder browser or an archive listing. Pick the actual format, such as **SQLite** or **TSV**, or choose **Archive** to detect the archive format. The original filename stays visible.
+
 ## Folder statistics
 
 Use **Stop Scanning** in the sidebar toolbar to pause work, then **Continue Scanning** to resume the retained progress. **Refresh Files** and **Rescan Statistics** force a complete new measurement. Stopping keeps the last complete totals visible; unfinished totals are never presented as complete. If files change while stopped, continuing checks the affected project again.
@@ -24,7 +26,11 @@ Open a CSV, TSV, SQLite database, Parquet file or workbook. The grid fills the e
 
 ![Paging through harbor observations, then finding an instrument in a different SQLite table](docs/images/data-browser.gif)
 
-Try the 720 readings in `demo/data/harbor-log.sqlite`. Search for **Echo sounder** and enable full database search to find the instrument in the stations table. SQLite reads ordinary tables in the saved main database. A separate WAL file is outside the preview.
+Try the 720 readings in `demo/data/harbor-log.sqlite`. Search for **Echo sounder** and enable full database search to find the instrument in the stations table.
+
+SQLite queries each page with `LIMIT` and `OFFSET`. Hosts with built-in SQLite open local databases read-only. Other hosts and filesystem providers use the bundled in-memory reader for the saved main database. Local CSV and TSV files are streamed into a temporary query table. Workbooks index the selected sheet. These tables use the same SQL pagination for browsing and search. Parquet reads the requested row range and builds a query table on the first search. Closing the tab releases its reader and temporary data.
+
+Data grids and archives use a default preview threshold of **200 MB** (200,000,000 bytes). The extension lowers it to about one eighth of the available memory on the extension host when memory is limited. If a file or expanded archive stream exceeds the threshold, choose **Preview Once** to continue that operation. Format-specific decoding limits still apply.
 
 ## More previews
 
@@ -53,7 +59,7 @@ Templates render offline in a bounded JavaScript interpreter. Static relative EJ
 
 Archive members open read-only, without extracting files to disk. A Markdown image, a CSV link or a template partial can resolve to another file in the same archive. Plain text opens in the VS Code text editor. Open file tabs remain usable after you close the archive listing.
 
-The shared archive tab lists the first 1,000 entries of archives up to 200 MB (200,000,000 bytes). Individual members, standalone streams and compressed TAR expansion have a 128 MiB limit. Encrypted entries and links can appear in the listing but cannot be opened. If an archive changes, reopen it to browse the updated files.
+The shared archive tab lists the first 1,000 entries. For local ZIP files the reader seeks directly to the directory and selected members. Standalone streams, compressed TAR data and extracted members are checked as they expand. Encrypted entries and links appear in the listing. If an archive changes, reopen it to browse the updated files.
 
 Use **Show Properties** for sizes, counts and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
 

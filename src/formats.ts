@@ -35,6 +35,14 @@ for (const [kind, suffixes] of Object.entries(formats)) {
   for (const suffix of suffixes) extensions.set(suffix, kind as PreviewKind);
 }
 
-export function previewKind(path: string): PreviewKind | undefined {
-  return extensions.get(posix.extname(path).slice(1).toLowerCase());
+for (const suffix of ['tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst']) extensions.set(suffix, 'archive');
+export const previewFormats = [...extensions.keys()];
+
+export function fileFormat(path: string): string {
+  return (/\.tar\.(?:gz|bz2|xz|zst)$/i.exec(path)?.[0] ?? posix.extname(path)).slice(1).toLowerCase();
+}
+
+export function previewKind(path: string, selectedFormat?: string): PreviewKind | undefined {
+  if (selectedFormat === 'archive') return 'archive';
+  return extensions.get(selectedFormat ?? fileFormat(path));
 }

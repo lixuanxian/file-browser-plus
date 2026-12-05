@@ -196,6 +196,49 @@ test('search and page navigation reach rows and columns beyond the first batch',
   assert.deepEqual((await grid(data,{query:'value-255',column:40})).rows,[['value-255']]);
 });
 
+test('SQLite, Excel and CSV query the same second and final filtered pages', async () => {
+  const records = Array.from({ length: 214 }, (_, i) => [i + 1, i % 2 ? 'selected' : 'other']);
+  const SQL = await require('sql.js')();
+  const db = new SQL.Database();
+  db.run('CREATE TABLE records(id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID');
+  for (const row of records) db.run('INSERT INTO records VALUES (?, ?)', row);
+  const XLSX = require('xlsx');
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['id','label'], ...records]), 'Records');
+  const datasets = [
+    { kind: 'sqlite', ext: 'sqlite', bytes: db.export() },
+    { kind: 'workbook', ext: 'xlsx', bytes: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) },
+    { kind: 'delimited', ext: 'csv', bytes: Buffer.from(['id,label', ...records.map(row => row.join(','))].join('\n')) }
+  ];
+  db.close();
+  for (const data of datasets) {
+    const second = await grid(data, { start: 50, query: 'selected' });
+    assert.equal(second.total, 107);
+    assert.equal(second.rows.length, 50);
+    assert.deepEqual(second.rows[0], ['102','selected']);
+    assert.deepEqual(second.rows.at(-1), ['200','selected']);
+    const last = await grid(data, { start: 1000, size: 100, query: 'selected' });
+    assert.equal(last.start, 100);
+    assert.equal(last.rows.length, 7);
+    assert.deepEqual(last.rows.at(-1), ['214','selected']);
+    assert.equal(last.numbers.at(-1), data.kind === 'workbook' ? 215 : data.kind === 'sqlite' ? 107 : 214);
+  }
+});
+
+test('file-backed readers open local data without receiving a copy of the file', async () => {
+  for (const [kind, ext] of [['sqlite','sqlite'], ['delimited','csv'], ['parquet','parquet']]) {
+    const filePath = path.join(demo, 'data', kind === 'sqlite' ? 'survey.sqlite' : 'stations.' + ext);
+    const result = await grid({ filePath, maximum: fs.statSync(filePath).size, kind, ext }, { query: 'Channel', full: true });
+    assert.ok(result.rows.flat().includes('Channel'), kind);
+  }
+  const filePath = path.join(demo, 'archives', 'harbor.zip');
+  const input = { filePath, maximum: fs.statSync(filePath).size, name: 'backup.bin', format: 'archive' };
+  const listing = await worker('archive-worker', input);
+  const index = listing.entries.findIndex(entry => entry.path.endsWith('stations.csv'));
+  const result = await worker('archive-worker', { ...input, member: { index, path: listing.entries[index].path } });
+  assert.deepEqual(Buffer.from(result), fs.readFileSync(path.join(demo, 'data', 'stations.csv')));
+});
+
 test('design archives return an embedded PNG from the real Sketch sample', async () => {
   const html = await document('design/depth-chart.sketch');
   assert.match(html,/data:image\/png;base64,iVBOR/);
@@ -245,13 +288,13 @@ test('opening a doubly compressed standalone file preserves the inner compressed
 });
 
 test('archive selection checks the index and path and only offers eligible files', async () => {
-  const { archiveTable, maxMemberSize } = require('../dist/archive-index');
+  const { archiveTable } = require('../dist/archive-index');
   const paths = ['visible.txt', '../outside.txt', '/root.txt', 'C:\\drive.txt', 'secret.txt', 'shortcut', 'large.bin'];
   const entries = paths.map((path, i) => ({
-    path, type: i === 5 ? 'link' : 'file', encrypted: i === 4, size: i === 6 ? maxMemberSize + 1 : 1
+    path, type: i === 5 ? 'link' : 'file', encrypted: i === 4, size: i === 6 ? 200_000_001 : 1
   }));
   const html = archiveTable({ entries, truncated: false }, 'binary', false);
-  assert.deepEqual(Array.from(html.matchAll(/data-entry="(\d+)"/g), match => match[1]), ['0']);
+  assert.deepEqual(Array.from(html.matchAll(/data-entry="(\d+)"/g), match => match[1]), ['0', '6']);
   const bytes = Buffer.concat([tarHeader('listed.txt'), tarHeader('linked.txt', '2'), Buffer.alloc(1024)]);
   for (const member of [{ index: 0, path: 'elsewhere.txt' }, { index: 1, path: 'linked.txt' }, { index: 3, path: 'listed.txt' }]) {
     await assert.rejects(worker('archive-worker', { name: 'bundle.tar', bytes, member }), /member is unavailable/);
@@ -327,8 +370,8 @@ test('archive preview reports listing and compressed TAR expansion limits', asyn
   const partial = await archive('more.tar', Buffer.concat([...headers, tarHeader('extra-entry'), end]));
   assert.match(partial, /Showing the first 1000 entries/);
   assert.doesNotMatch(partial, /extra-entry/);
-  const largeEntry = tarHeader('large.bin', '0', 129 * 1024 * 1024);
-  await assert.rejects(archive('large.tgz', gzipSync(Buffer.concat([largeEntry, end]))), /128 MiB preview limit/);
+  const largeEntry = tarHeader('large.bin', '0', 200_000_001);
+  await assert.rejects(archive('large.tgz', gzipSync(Buffer.concat([largeEntry, end]))), /Expanded data exceeds the preview limit/);
 });
 
 for (const file of ['design/soundings.fig','design/soundings.xd']) {

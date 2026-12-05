@@ -1,14 +1,14 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parse } from 'csv-parse/sync';
+import { createReadStream, statSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { parse } from 'csv-parse';
 import * as XLSX from 'xlsx';
-import initSqlJs from 'sql.js';
-import { parquetMetadata, parquetReadObjects, parquetSchema } from 'hyparquet';
+import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects, parquetSchema } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import { fromBufferPromise } from 'yauzl';
+import { openDatabase, indexRows } from './grid-database.mjs';
 
-const { bytes, kind, ext, zh } = workerData;
+const { bytes, kind, ext, zh, filePath, maximum } = workerData;
 const width = 40;
 const fields = n => Array.from({ length: n }, (_, i) => XLSX.utils.encode_col(i));
 function display(v) {
@@ -21,7 +21,7 @@ const clip = v => { const text = display(v); return text && text.length > 512 ? 
 
 async function workbook() {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    const zip = await fromBufferPromise(Buffer.from(bytes), { lazyEntries: true, autoClose: false });
+    const zip = await fromBufferPromise(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { lazyEntries: true, autoClose: false });
     try {
       let total = 0;
       if (zip.entryCount > 12000) throw Error(zh ? '工作簿的内部文件过多。' : 'Too many workbook parts.');
@@ -31,50 +31,106 @@ async function workbook() {
       }
     } finally { zip.close(); }
   }
-  const book = XLSX.read(bytes, { type: 'array', dense: true, cellHTML: false, sheetStubs: true });
-  return book.SheetNames.map(name => {
+  const { SheetNames } = XLSX.read(bytes, { type: 'array', bookSheets: true });
+  let active;
+  return SheetNames.map(name => ({ name, async prepare() {
+    if (active?.name === name) return active;
+    active?.close();
+    active = undefined;
+    const book = XLSX.read(bytes, { type: 'array', sheets: name, dense: true, cellHTML: false, sheetStubs: true });
     const sheet = book.Sheets[name];
     const data = sheet['!data'] ?? [];
     const range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : undefined;
-    const first = range?.s.r ?? 0;
-    return { name, columns: fields(range ? range.e.c + 1 : 0), total: range ? range.e.r - first + 1 : 0,
-      rowNumber: i => i + first + 1,
-      row: i => (data[i + first] ?? []).map(c => c?.w ?? (c?.v != null ? XLSX.utils.format_cell(c) : c?.f ? '=' + c.f : null)) };
-  });
+    const store = await indexRows(insert => {
+      if (!range) return;
+      for (let r = range.s.r; r <= range.e.r; r++) {
+        const cells = data[r] ?? [];
+        insert(r + 1, cells.map(c => c?.w ?? (c?.v != null ? XLSX.utils.format_cell(c) : c?.f ? '=' + c.f : null)));
+        delete data[r];
+      }
+    });
+    return active = { ...store, name, columns: fields(range ? range.e.c + 1 : 0) };
+  } }));
 }
 
-async function openTables() {
-  if (kind === 'workbook' || kind === 'opendocument') return workbook();
-  if (kind === 'delimited') {
-    const source = new TextDecoder(bytes[0] === 255 ? 'utf-16le' : bytes[0] === 254 ? 'utf-16be' : 'utf-8').decode(bytes);
-    const records = parse(source, { delimiter: ext === 'tsv' ? '\t' : ',', bom: true, skip_empty_lines: true,
-      relax_column_count: true, max_record_size: 512 * 1024 });
-    const header = records.shift() ?? [];
-    const length = records.reduce((n, row) => Math.max(n, row.length), header.length);
-    return [{ name: ext.toUpperCase(), columns: Array.from({ length }, (_, i) => header[i] || (zh ? '列 ' : 'Column ') + (i + 1)),
-      total: records.length, row: i => records[i] }];
+async function delimited() {
+  const block = 64 * 1024;
+  function* chunks() {
+    for (let i = 0; i < bytes.length; i += block) yield bytes.subarray(i, i + block);
   }
+  async function* text() {
+    let decoder, size = 0;
+    for await (const chunk of filePath ? createReadStream(filePath) : chunks()) {
+      size += chunk.length;
+      if (filePath && size > maximum) throw changedSize();
+      decoder ??= new TextDecoder(chunk[0] === 255 ? 'utf-16le' : chunk[0] === 254 ? 'utf-16be' : 'utf-8');
+      yield decoder.decode(chunk, { stream: true });
+    }
+    if (decoder) yield decoder.decode();
+  }
+  let header, length = 0, number = 0;
+  const store = await indexRows(async insert => {
+    const parser = parse({ delimiter: ext === 'tsv' ? '\t' : ',', skip_empty_lines: true,
+      relax_column_count: true, max_record_size: 512 * 1024 });
+    for await (const row of Readable.from(text()).compose(parser)) {
+      length = Math.max(length, row.length);
+      if (!header) header = row;
+      else insert(++number, row);
+    }
+  });
+  const columns = Array.from({ length }, (_, i) => header[i] || (zh ? '列 ' : 'Column ') + (i + 1));
+  return [{ name: ext.toUpperCase(), columns, ...store }];
+}
+
+const changedSize = () => Error(zh ? '文件已增大。请重新打开预览。' : 'The file has grown. Reopen the preview.');
+
+async function openTables() {
+  if (filePath && statSync(filePath).size > maximum) throw changedSize();
+  if (kind === 'workbook' || kind === 'opendocument') return workbook();
+  if (kind === 'delimited') return delimited();
   if (kind === 'parquet') {
-    const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    const metadata = parquetMetadata(file);
+    const file = filePath ? await asyncBufferFromFile(filePath) : bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const metadata = await parquetMetadataAsync(file);
     if (metadata.row_groups.some(g => Number(g.total_byte_size) > 192 * 1024 * 1024)) throw Error(zh ? 'Parquet 行组超过预览内存上限。' : 'Parquet row group exceeds the preview memory limit.');
     const schema = parquetSchema(metadata).children;
     const columns = schema.map(c => c.element.name);
-    const read = async (start, end) => (await parquetReadObjects({ file, metadata, compressors, columns, rowStart: start, rowEnd: end }))
-      .map(row => columns.map(c => row[c]));
+    const read = async (start, end, selected = columns) => (await parquetReadObjects({
+      file, metadata, compressors, columns: selected, rowStart: start, rowEnd: end
+    })).map(row => selected.map(c => row[c]));
+    const total = Number(metadata.num_rows);
+    let index;
     return [{ name: 'Parquet', columns, types: schema.map(c => c.element.logical_type?.type || c.element.converted_type || c.element.type || 'STRUCT'),
-      total: Number(metadata.num_rows), read }];
+      async count(q) {
+        if (!q) return total;
+        index ??= await indexRows(async insert => {
+          for (let start = 0; start < total; start += 1024) {
+            const batch = await read(start, Math.min(start + 1024, total));
+            batch.forEach((row, i) => insert(start + i + 1, row.map(display)));
+          }
+        });
+        return index.count(q);
+      },
+      async page(q, start, size, col) {
+        if (index) return index.page(q, start, size, col, width);
+        const rows = size ? await read(start, start + size, columns.slice(col, col + width)) : [];
+        return { rows, numbers: rows.map((_, i) => start + i + 1) };
+      }
+    }];
   }
-  const SQL = await initSqlJs({ wasmBinary: readFileSync(join(__dirname, 'sql-wasm.wasm')) });
-  const db = new SQL.Database(bytes);
-  db.run('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
-  const names = db.exec("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name")[0]?.values ?? [];
+  const db = await openDatabase({ bytes, filePath, maximum, zh });
+  db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
+  const names = db.select("SELECT name,wr FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name");
   const quote = s => '"' + s.replaceAll('"', '""') + '"';
-  return names.map(([name]) => {
-    const schema = db.exec('SELECT name,type FROM pragma_table_xinfo(?) WHERE hidden=0 ORDER BY cid', [name])[0]?.values ?? [];
-    const columns = schema.map(([col]) => col);
-    const from = ' FROM main.' + quote(name);
-    const predicates = columns.map(c => "(typeof(" + quote(c) + ") <> 'blob' AND instr(lower(CAST(" + quote(c) + " AS TEXT)),lower(?1))>0)");
+  return names.map(([name, withoutRowid]) => {
+    const schema = db.select('SELECT name,type,pk,hidden FROM pragma_table_xinfo(:name) ORDER BY cid', { ':name': name });
+    const visible = schema.filter(col => Number(col[3]) === 0);
+    const columns = visible.map(([col]) => col);
+    const rowid = ['rowid','_rowid_','oid'].find(id => !schema.some(([col]) => id === col.toLowerCase()));
+    const keys = Number(withoutRowid) ? schema.filter(col => Number(col[2])).sort((a,b) => Number(a[2])-Number(b[2])).map(col => col[0]) : rowid ? [rowid] : [];
+    const order = keys.length ? ' ORDER BY ' + keys.map(quote).join(',') : '';
+    const from = ' FROM main.' + quote(name) + (keys.length ? '' : ' NOT INDEXED');
+    const predicates = columns.map(c => "(typeof(" + quote(c) + ") <> 'blob' AND instr(lower(CAST(" + quote(c) + " AS TEXT)),lower(:query))>0)");
     // Balance wide schemas to stay below SQLite's expression-depth limit.
     function either(terms) {
       if (terms.length < 2) return terms[0] || '0';
@@ -83,87 +139,53 @@ async function openTables() {
     }
     const where = ' WHERE ' + either(predicates);
     const suffix = q => from + (q ? where : '');
-    return { name, columns, types: schema.map(([,type]) => type),
-      count: q => Number(db.exec('SELECT count(*)' + suffix(q), q ? [q] : [])[0].values[0][0]),
+    return { name, columns, types: visible.map(([,type]) => type),
+      count: q => Number(db.select('SELECT count(*)' + suffix(q), q ? { ':query': q } : undefined)[0][0]),
       page(q, start, size, col) {
         const cols = columns.slice(col, col + width);
-        if (!cols.length) return [];
+        if (!cols.length) return { rows: [], numbers: [] };
         // Keep large binary values inside SQLite. Only the byte count belongs in a data cell.
         const projected = cols.map(col => {
           const id = quote(col);
-          return "CASE typeof(" + id + ") WHEN 'blob' THEN '[' || length(" + id + ") || '" + (zh ? " 字节]" : " bytes]") + "' ELSE " + id + " END";
+          return "CASE typeof(" + id + ") WHEN 'blob' THEN '[' || length(" + id + ") || '" + (zh ? " 字节]" : " bytes]") +
+            "' WHEN 'text' THEN substr(" + id + ",1,513) ELSE " + id + " END";
         });
-        const stmt = db.prepare('SELECT ' + projected.join(',') + suffix(q) + ' LIMIT ? OFFSET ?');
-        try {
-          stmt.bind(q ? [q, size, start] : [size, start]);
-          const rows = [];
-          while (stmt.step()) rows.push(stmt.get(null, { useBigInt: true }).map(clip));
-          return rows;
-        } finally { stmt.free(); }
+        const params = { ':size': size, ':start': start };
+        if (q) params[':query'] = q;
+        const rows = db.select('SELECT ' + projected.join(',') + suffix(q) + order + ' LIMIT :size OFFSET :start', params);
+        return { rows, numbers: rows.map((_, i) => start + i + 1) };
       } };
   });
 }
 
 const tables = openTables();
-// Queries execute serially. Keep only the active filter's indices and counts.
-let previousQuery, matches = new Map();
-async function match(table, q) {
-  if (matches.has(table)) return matches.get(table);
-  let result;
-  if (table.count) result = { count: table.count(q) };
-  else if (!q) result = { count: table.total };
-  else {
-    const indices = [];
-    const needle = q.toLowerCase();
-    for (let i = 0; i < table.total; i += 1024) {
-      const end = Math.min(table.total, i + 1024);
-      const batch = table.read && await table.read(i, end);
-      for (let r = i; r < end; r++) {
-        const row = batch ? batch[r-i] : table.row(r);
-        if (row.some(value => display(value)?.toLowerCase().includes(needle))) indices.push(r);
-      }
-    }
-    result = { count: indices.length, indices };
-  }
-  matches.set(table, result);
-  return result;
+// Keep counts for the current search. Page rows are queried on demand.
+let previousQuery;
+const counts = new Map();
+async function countRows(table, q) {
+  if (!counts.has(table.name)) counts.set(table.name, await table.count(q));
+  return counts.get(table.name);
 }
 
 async function query(req) {
   const all = await tables;
   const q = req.query;
-  if (previousQuery !== q) { previousQuery = q; matches.clear(); }
+  if (previousQuery !== q) { previousQuery = q; counts.clear(); }
   let available = all.map((table, id) => ({ name: table.name, id }));
   if (kind === 'sqlite' && req.full && q) {
-    for (const item of available) item.count = (await match(all[item.id], q)).count;
+    for (const item of available) item.count = await countRows(all[item.id], q);
     available = available.filter(item => item.count);
   }
   const id = available.some(item => item.id === req.table) ? req.table : available[0]?.id;
-  const table = all[id];
+  const table = all[id]?.prepare ? await all[id].prepare() : all[id];
   if (!table) return { available, total: 0, columns: [], rows: [], start: 0, column: 0, width: 0 };
-  const { count, indices } = await match(table, q);
+  const count = await countRows(table, q);
   const start = Math.min(req.start, Math.max(0, Math.floor((count - 1) / req.size) * req.size));
   const column = Math.min(req.column, Math.max(0, Math.floor((table.columns.length - 1) / width) * width));
   const length = Math.min(req.size, count - start);
-  const positions = Array.from({ length }, (_, i) => indices ? indices[start+i] : start+i);
-  let rows;
-  if (table.page) rows = table.page(q, start, length, column);
-  else {
-    rows = [];
-    for (let i = 0; i < length;) {
-      let end = i + 1;
-      while (end < length && positions[end] === positions[end-1] + 1) end++;
-      const batch = table.read && await table.read(positions[i], positions[end-1] + 1);
-      for (let r = i; r < end; r++) {
-        const values = batch ? batch[r-i] : table.row(positions[r]);
-        rows.push(values.slice(column, column + width).map(clip));
-      }
-      i = end;
-    }
-  }
+  const { rows, numbers } = await table.page(q, start, length, column, width);
   return { available, table: id, total: count, start, column, width: table.columns.length,
-    columns: table.columns.slice(column, column + width), types: table.types?.slice(column, column + width), rows,
-    numbers: positions.map(i => table.rowNumber ? table.rowNumber(i) : i + 1) };
+    columns: table.columns.slice(column, column + width), types: table.types?.slice(column, column + width), rows: rows.map(row => row.map(clip)), numbers };
 }
 tables.then(() => parentPort.on('message', async req => {
   try { parentPort.postMessage({ result: await query(req) }); }

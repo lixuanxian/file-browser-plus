@@ -22,6 +22,7 @@
   "command.browse": "在增强文件浏览器中浏览",
   "command.browseFolder": "浏览任意文件夹…",
   "command.preview": "预览文件",
+  "command.previewWith": "选择预览方式…",
   "command.newFolder": "新建文件夹…",
   "command.permissions": "编辑权限…",
   "command.delete": "删除…",

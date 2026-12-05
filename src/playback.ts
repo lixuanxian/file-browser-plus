@@ -42,7 +42,7 @@ export class MediaEndpoint {
   private sequence = 0;
   private readonly listener: vscode.Disposable;
   closed = false;
-  constructor(private readonly webview: vscode.Webview, private readonly video = false) {
+  constructor(private readonly webview: vscode.Webview, private readonly video = false, private readonly format?: string) {
     this.listener = webview.onDidReceiveMessage(msg => {
       if (msg?.action === 'playClaim' && this.source && Number.isSafeInteger(msg.request)) playback.claim(this, msg.request);
       if (msg?.action === 'pausedAck' && msg.sequence === this.sequence) this.acknowledge?.(true);
@@ -75,7 +75,7 @@ export class MediaEndpoint {
     try {
       const bytes = await readLimited(uri, 64);
       const result = await runWorker<{ bytes: Uint8Array; mime: string }>('media-worker',
-        { bytes, video: this.video, ext: posix.extname(uri.path).slice(1).toLowerCase() }, signal, 70000);
+        { bytes, video: this.video, ext: this.format ?? posix.extname(uri.path).slice(1).toLowerCase() }, signal, 70000);
       if (!signal.aborted) await this.send({ type: 'decode', track: uri.toString(), ...result });
     } catch (error) {
       if (!signal.aborted) await this.send({ type: 'decode', track: uri.toString(), error: error instanceof Error ? error.message : String(error) });

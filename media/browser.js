@@ -23,6 +23,7 @@
 
   function controls() {
     const index = state.rows.findIndex(row => row.name === selected);
+    el('previewWith').disabled = index < 0 || state.rows[index].directory;
     el('delete').disabled = index < 0 || !state.writable || state.protectedNames.includes(selected);
     el('newFolder').disabled = !state.writable;
     return index;
@@ -88,7 +89,7 @@
   });
 
   for (const id of ['back','forward','up','refresh','newFolder']) el(id).addEventListener('click', () => send(id));
-  for (const id of ['inspect','delete']) el(id).addEventListener('click', () => { if (state) send(id, controls()); });
+  for (const id of ['previewWith','inspect','delete']) el(id).addEventListener('click', () => { if (state) send(id, controls()); });
   for (const button of document.querySelectorAll('[data-sort]')) button.addEventListener('click', () => {
     direction = sort === button.dataset.sort ? -direction : button.dataset.sort === 'name' ? 1 : -1;
     sort = button.dataset.sort;

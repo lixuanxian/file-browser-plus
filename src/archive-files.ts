@@ -1,11 +1,9 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { posix } from 'node:path';
 import { memberPath, readableEntry } from './archive-index';
-import type { ArchiveDirectory } from './archive-listing';
-import { readLimited } from './playback';
+import { archiveInput, readArchive, type ArchiveDirectory } from './archive-listing';
+import { previewLimit } from './preview-limit';
 import { t } from './text';
-import { runWorker } from './worker';
 
 export const archiveScheme = 'file-browser-plus-archive';
 
@@ -48,6 +46,9 @@ export class ArchiveFiles implements vscode.FileSystemProvider, vscode.Disposabl
   parent(uri: vscode.Uri): vscode.Uri | undefined {
     return this.lookup(uri)?.source;
   }
+  parentFormat(uri: vscode.Uri): string | undefined {
+    return this.lookup(uri)?.directory.format;
+  }
 
   private hold(mount: Mount): vscode.Disposable {
     mount.refs++;
@@ -74,6 +75,7 @@ export class ArchiveFiles implements vscode.FileSystemProvider, vscode.Disposabl
       (m) =>
         !m.stale &&
         m.source.toString() === source.toString() &&
+        directory.format === m.directory.format &&
         directory.mtime === m.directory.mtime &&
         directory.size === m.directory.size
     );
@@ -216,19 +218,13 @@ export class ArchiveFiles implements vscode.FileSystemProvider, vscode.Disposabl
     if (this.cached?.mount === mount && this.cached.index === index) return this.cached.bytes;
     const parent = mount.parent && this.file(mount.source, mount.parent);
     if (!parent && mount.source.scheme === archiveScheme) throw vscode.FileSystemError.FileNotFound(mount.source);
-    const bytes = parent ? await this.extract(parent) : await readLimited(mount.source, 200, 'MB');
+    const limit = previewLimit();
+    // The listing already checked the source. Reuse that approval while its stat still matches.
+    const input = parent ? { bytes: await this.extract(parent) } : await archiveInput(mount.source, signal,
+      Math.max(limit, mount.directory.size, mount.directory.bytesRead));
     signal.throwIfAborted();
     const path = mount.directory.entries[index]!.path;
-    const result = await runWorker<Uint8Array>(
-      'archive-worker',
-      {
-        bytes,
-        name: posix.basename(mount.source.path),
-        member: { index, path },
-        zh: /^zh\b/i.test(vscode.env.language)
-      },
-      signal
-    );
+    const result = await readArchive<Uint8Array>(input, mount.source, mount.directory.format, signal, limit, { index, path });
     if (result.byteLength <= 16 * 1024 * 1024) this.cached = { mount, index, bytes: result };
     return result;
   }

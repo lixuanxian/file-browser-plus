@@ -22,6 +22,7 @@
   "command.browse": "Browse in File Browser Plus",
   "command.browseFolder": "Browse Any Folder…",
   "command.preview": "Preview File",
+  "command.previewWith": "Preview With…",
   "command.newFolder": "New Folder…",
   "command.permissions": "Edit Permissions…",
   "command.delete": "Delete…",
