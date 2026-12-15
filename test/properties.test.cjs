@@ -40,11 +40,22 @@ Module._load = load;
 test('Properties renders filesystem metadata and supports copying and the tree action', async () => {
   let opened;
   let disposed = 0;
-  measure = async () => ({ kind: 'directory', size: 2048, files: 2, folders: 1, errors: 0, skipped: 0 });
+  let scans = 0;
+  measure = async () => {
+    scans++;
+    return { kind: 'directory', size: 2048, files: 2, folders: 1, errors: 0, skipped: 0 };
+  };
   const properties = new ResourceProperties(uri, async value => { opened = value; }, () => { disposed++; });
   await properties.refresh();
   const panel = panels.at(-1);
   assert.match(panel.webview.html, /A&amp;B/);
+  assert.match(panel.webview.html, /data-action="calculate"/);
+  assert.match(panel.webview.html, /Not calculated/);
+  await panel.receive.fire({ action: 'refresh' });
+  assert.equal(scans, 0);
+  assert.equal(properties.snapshot().size, undefined);
+  await panel.receive.fire({ action: 'calculate' });
+  assert.equal(scans, 1);
   assert.match(panel.webview.html, /2 KiB/);
   assert.match(panel.webview.html, /Created/);
   assert.match(panel.webview.html, /Modified/);
@@ -69,7 +80,8 @@ test('Properties cancellation prevents late scan results from replacing cancelle
   let options;
   measure = async (_uri, value) => { options = value; started(); return new Promise(resolve => { finish = resolve; }); };
   const properties = new ResourceProperties(uri, async () => {}, () => {});
-  const refresh = properties.refresh();
+  await properties.refresh();
+  const refresh = panels.at(-1).receive.fire({ action: 'calculate' });
   await ready;
   await panels.at(-1).receive.fire({ action: 'cancel' });
   assert.equal(options.isCancelled(), true);
@@ -83,7 +95,7 @@ test('Properties cancellation prevents late scan results from replacing cancelle
 test('Properties displays escaped errors without reporting successful zero size', async () => {
   measure = async () => { throw new Error('<img src=x onerror=alert(1)>'); };
   const properties = new ResourceProperties(uri, async () => {}, () => {});
-  await properties.refresh();
+  await properties.refresh(true);
   const html = panels.at(-1).webview.html;
   assert.ok(!html.includes('<img src=x'));
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));

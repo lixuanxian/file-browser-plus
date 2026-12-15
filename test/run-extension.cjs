@@ -23,7 +23,8 @@ async function main() {
   await fs.writeFile(path.join(second, 'other.bin'), Buffer.alloc(30));
   const workspace = path.join(run, 'fixture.code-workspace');
   await fs.writeFile(workspace, JSON.stringify({ folders: [{ path: first }, { path: second }], settings: {
-    'fileBrowserPlus.refreshDelay': 300,
+    // Existing installations may still have both legacy settings.
+    'fileBrowserPlus.autoRefresh': true, 'fileBrowserPlus.refreshDelay': 300,
     'files.watcherExclude': {},
     'security.workspace.trust.enabled': false,
     'workbench.startupEditor': 'none',

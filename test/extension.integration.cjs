@@ -12,7 +12,7 @@ exports.run = async function () {
   assert.ok(extension, 'Extension is discoverable');
   const api = await extension.activate();
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['refresh', 'stopScan', 'resumeScan', 'rescan', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'previewWith', 'newFolder', 'delete', 'permissions']) {
+  for (const command of ['calculateFolderSize', 'refresh', 'stopScan', 'resumeScan', 'rescan', 'inspect', 'reveal', 'copySize', 'sort', 'settings', 'openTreeInTerminal', 'chooseResource', 'browse', 'browseFolder', 'preview', 'previewWith', 'newFolder', 'delete', 'permissions']) {
     assert.ok(commands.includes(`fileBrowserPlus.${command}`), `Registered ${command}`);
   }
 
@@ -28,8 +28,14 @@ exports.run = async function () {
     throw new Error(`${description}: ${JSON.stringify(api.getSnapshot())}`);
   };
 
-  await vscode.commands.executeCommand('fileBrowserPlus.files.focus');
-  await vscode.commands.executeCommand('fileBrowserPlus.refresh');
+  await vscode.commands.executeCommand('workbench.view.explorer');
+  const tabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs);
+  const originalTabs = tabs().length;
+  const calculate = relative => vscode.commands.executeCommand('fileBrowserPlus.calculateFolderSize', vscode.Uri.file(path.join(run, relative)));
+  assert.equal(await calculate('first/nested'), 2048, 'Only the selected folder is measured');
+  assert.equal(tabs().length, originalTabs, 'Folder calculation does not open a tab');
+  assert.deepEqual(api.getSnapshot(), [], 'Opening Explorer and measuring one folder leave workspace totals empty');
+  await vscode.commands.executeCommand('fileBrowserPlus.rescan');
   assert.equal(api.getSnapshot().length, 2, 'Multiple workspace roots');
   assert.equal(root(firstUri).size, 2058, 'Recursive size excludes .git');
   assert.equal(root(firstUri).files, 2);
@@ -53,30 +59,31 @@ exports.run = async function () {
 
   const added = path.join(run, 'first', 'new.bin');
   await fs.writeFile(added, Buffer.alloc(123));
-  await deadlineWait('Automatic creation refresh', () => root(firstUri)?.size === 2181);
+  await wait(900);
+  assert.equal(root(firstUri).size, 2058);
+  await vscode.commands.executeCommand('fileBrowserPlus.refresh');
+  assert.equal(root(firstUri).size, 2181);
   await fs.writeFile(added, Buffer.alloc(456));
-  await deadlineWait('Automatic modification refresh', () => root(firstUri)?.size === 2514);
+  await wait(900);
+  assert.equal(root(firstUri).size, 2181);
+  await vscode.commands.executeCommand('fileBrowserPlus.rescan');
+  assert.equal(root(firstUri).size, 2514);
   await fs.unlink(added);
-  await deadlineWait('Automatic deletion refresh', () => root(firstUri)?.size === 2058);
-  console.log('PASS automatic create, modify, and delete refresh');
+  await vscode.commands.executeCommand('fileBrowserPlus.files.focus');
+  await wait(900);
+  assert.equal(root(firstUri).size, 2514);
+  console.log('PASS file changes and view focus leave statistics unchanged until manual calculation');
 
   const settings = vscode.workspace.getConfiguration('fileBrowserPlus');
   await settings.update('exclude', ['**/.git', '**/nested'], vscode.ConfigurationTarget.Workspace);
-  await deadlineWait('Configuration triggers recalculation', () => root(firstUri)?.size === 10);
+  await deadlineWait('Configuration clears obsolete totals', () => !root(firstUri));
+  await fs.writeFile(added, Buffer.alloc(80));
+  await wait(900);
+  assert.deepEqual(api.getSnapshot(), [], 'Exclusion changes do not trigger a scan');
+  await vscode.commands.executeCommand('fileBrowserPlus.rescan');
+  assert.equal(root(firstUri).size, 90);
   assert.equal(root(secondUri).size, 30, 'Other root remains correct');
   console.log('PASS exclusion setting changes');
-
-  await settings.update('autoRefresh', false, vscode.ConfigurationTarget.Workspace);
-  await wait(500);
-  await fs.writeFile(added, Buffer.alloc(50));
-  await wait(1000);
-  assert.equal(root(firstUri).size, 10, 'Auto-refresh can be disabled');
-  await vscode.commands.executeCommand('fileBrowserPlus.refresh');
-  assert.equal(root(firstUri).size, 60, 'Manual refresh works while auto-refresh is disabled');
-  await settings.update('autoRefresh', true, vscode.ConfigurationTarget.Workspace);
-  await fs.writeFile(added, Buffer.alloc(80));
-  await deadlineWait('Re-enabled automatic refresh', () => root(firstUri)?.size === 90);
-  console.log('PASS automatic refresh toggle and manual refresh');
 
   const inspect = async relativePath => {
     const uri = vscode.Uri.file(path.join(run, relativePath));
@@ -89,11 +96,13 @@ exports.run = async function () {
     assert.ok(result.mtime > 0, 'Modification time is included');
     return result;
   };
-  assert.equal((await inspect('first/.git')).size, 9999, 'Explicitly selected .git is fully measured');
-  assert.equal((await inspect('first/nested')).size, 2048, 'Explicitly selected excluded folder is fully measured');
-  assert.equal((await inspect('first')).size, 12137, 'Properties includes all descendants despite workspace exclusions');
+  assert.equal((await inspect('first')).size, undefined, 'Folder properties load without a scan');
+  assert.equal(await calculate('first/.git'), 9999, 'Explicitly selected .git is fully measured');
+  assert.equal(await calculate('first/nested'), 2048, 'Explicitly selected excluded folder is fully measured');
+  assert.equal(await calculate('first'), 12137, 'Folder command includes all descendants despite workspace exclusions');
   assert.equal((await inspect('outside/external.txt')).size, 37, 'Properties supports files outside the workspace');
-  assert.equal((await inspect('outside')).size, 48, 'Properties supports outside folders, including .git contents');
+  assert.equal((await inspect('outside')).size, undefined);
+  assert.equal(await calculate('outside'), 48, 'Folder command supports outside folders, including .git contents');
   const panelCount = api.getPropertySnapshots().length;
   await inspect('outside');
   assert.equal(api.getPropertySnapshots().length, panelCount, 'Reopening a path reuses its property panel');
@@ -126,7 +135,7 @@ exports.run = async function () {
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(run, 'first', 'small.bin')));
   await vscode.window.showTextDocument(document);
   assert.ok(vscode.window.activeTextEditor, 'File can be opened');
-  assert.equal(root(firstUri).errors, 0);
+  assert.deepEqual(api.getSnapshot(), [], 'Terminal measurements and opening a file do not calculate workspace sizes');
   const jsonBytes = Buffer.alloc(10_000_001, 32);
   jsonBytes.write('{}');
   for (const [filename, size] of [['at-limit.json', 10_000_000], ['over-limit.json', 10_000_001]]) {

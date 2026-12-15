@@ -51,20 +51,12 @@
     "package": "vsce package --no-dependencies --out .local/artifacts/"
   },
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "fileBrowserPlus",
-          "title": "%extension.displayName%",
-          "icon": "media/file-browser-plus.svg"
-        }
-      ]
-    },
     "views": {
-      "fileBrowserPlus": [
+      "explorer": [
         {
           "id": "fileBrowserPlus.files",
-          "name": "%extension.displayName%",
+          "name": "%view.sizes%",
+          "visibility": "hidden",
           "icon": "media/file-browser-plus.svg"
         }
       ]
@@ -74,6 +66,11 @@
         "view": "fileBrowserPlus.files",
         "contents": "%view.welcome%",
         "when": "workbenchState == empty"
+      },
+      {
+        "view": "fileBrowserPlus.files",
+        "contents": "%view.calculate%",
+        "when": "workbenchState != empty"
       }
     ],
     "commands": [
@@ -90,9 +87,8 @@
         "category": "%extension.displayName%"
       },
       {
-        "command": "fileBrowserPlus.refresh",
-        "title": "%command.refresh%",
-        "icon": "$(refresh)",
+        "command": "fileBrowserPlus.calculateFolderSize",
+        "title": "%command.calculateFolderSize%",
         "category": "%extension.displayName%"
       },
       {
@@ -180,11 +176,25 @@
       {
         "command": "fileBrowserPlus.rescan",
         "title": "%command.rescan%",
-        "icon": "$(sync)",
+        "icon": "$(graph)",
         "category": "%extension.displayName%"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "fileBrowserPlus.stopScan",
+          "when": "fileBrowserPlus.scanning"
+        },
+        {
+          "command": "fileBrowserPlus.resumeScan",
+          "when": "fileBrowserPlus.scanPaused"
+        },
+        {
+          "command": "fileBrowserPlus.rescan",
+          "when": "workspaceFolderCount > 0"
+        }
+      ],
       "view/title": [
         {
           "command": "fileBrowserPlus.browse",
@@ -201,8 +211,8 @@
           "group": "2_measure@1"
         },
         {
-          "command": "fileBrowserPlus.refresh",
-          "when": "view == fileBrowserPlus.files",
+          "command": "fileBrowserPlus.rescan",
+          "when": "view == fileBrowserPlus.files && workspaceFolderCount > 0 && !fileBrowserPlus.scanning",
           "group": "navigation@1"
         },
         {
@@ -229,11 +239,6 @@
           "command": "fileBrowserPlus.resumeScan",
           "when": "view == fileBrowserPlus.files && fileBrowserPlus.scanPaused",
           "group": "navigation@1.5"
-        },
-        {
-          "command": "fileBrowserPlus.rescan",
-          "when": "view == fileBrowserPlus.files",
-          "group": "2_measure@0"
         }
       ],
       "view/item/context": [
@@ -289,6 +294,11 @@
         }
       ],
       "explorer/context": [
+        {
+          "command": "fileBrowserPlus.calculateFolderSize",
+          "when": "explorerResourceIsFolder && !listMultiSelection",
+          "group": "navigation@97"
+        },
         {
           "command": "fileBrowserPlus.openTreeInTerminal",
           "when": "resourceScheme != untitled",
@@ -359,18 +369,6 @@
           "minimum": 10,
           "maximum": 10000,
           "description": "%config.terminal.maxEntries%"
-        },
-        "fileBrowserPlus.autoRefresh": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.autoRefresh%"
-        },
-        "fileBrowserPlus.refreshDelay": {
-          "type": "number",
-          "default": 1500,
-          "minimum": 300,
-          "maximum": 60000,
-          "description": "%config.refreshDelay%"
         },
         "fileBrowserPlus.exclude": {
           "type": "array",

@@ -35,6 +35,7 @@ export class ResourceProperties implements vscode.Disposable {
         try {
           switch (message.action) {
             case 'refresh': await this.refresh(); break;
+            case 'calculate': await this.refresh(true); break;
             case 'cancel': this.generation++; this.scanning = false; this.cancelled = true; this.render(); break;
             case 'copyPath': await vscode.env.clipboard.writeText(this.uri.fsPath); break;
             case 'copySize': if (this.result) await vscode.env.clipboard.writeText(String(this.result.size)); break;
@@ -49,26 +50,29 @@ export class ResourceProperties implements vscode.Disposable {
 
   show(): void { this.panel.reveal(vscode.ViewColumn.Beside); }
 
-  async refresh(): Promise<void> {
+  async refresh(calculateFolder = false): Promise<void> {
     if (this.disposed) return;
     const generation = ++this.generation;
     const isCancelled = () => this.disposed || this.generation !== generation;
-    this.scanning = true;
+    this.scanning = calculateFolder;
     this.cancelled = false;
     this.error = undefined;
     this.result = undefined;
-    this.stat = undefined;
-    this.access = undefined;
+    if (!calculateFolder) {
+      this.stat = undefined;
+      this.access = undefined;
+    }
     this.render();
     let reported = 0;
     try {
       const stat = await vscode.workspace.fs.stat(this.uri);
       if (isCancelled()) return;
-      const access = await permissions(this.uri, stat, true);
+      const access = calculateFolder && this.access && this.stat?.type === stat.type
+        ? this.access : await permissions(this.uri, stat, true);
       if (isCancelled()) return;
       this.access = access;
       this.stat = stat;
-      this.render();
+      if (stat.type & vscode.FileType.Directory && !calculateFolder) return;
       const result = await measureResource(this.uri, {
         concurrency: config().get<number>('concurrency', 16), isCancelled,
         onProgress: entries => {
@@ -77,8 +81,9 @@ export class ResourceProperties implements vscode.Disposable {
           void this.panel.webview.postMessage({ type: 'progress', generation, text:
             t(`Calculating… ${entries.toLocaleString()} entries`, `正在统计… ${entries.toLocaleString()} 项`) });
         }
-      });
+      }, stat);
       if (isCancelled()) return;
+      if (result.error) throw new Error(result.error);
       this.result = result;
     } catch (error) {
       if (isCancelled() || error instanceof ScanCancelled) return;
@@ -110,9 +115,11 @@ export class ResourceProperties implements vscode.Disposable {
       ? new Date(value).toLocaleString(vscode.env.language) : t('Not provided', '未提供');
     const row = (label: string, value: string) => `<dt>${e(label)}</dt><dd>${e(value)}</dd>`;
     const result = this.result;
-    const message = this.error ?? (this.cancelled ? t('Calculation cancelled. Refresh to try again.', '统计已取消，点击刷新可重新统计。')
+    const message = this.error ?? (this.cancelled ? t('Calculation cancelled.', '统计已取消。')
       : this.scanning ? t('Calculating size…', '正在统计大小…')
-        : result?.errors ? t(`Partial total: ${result.errors} inaccessible entries.`, `部分统计：${result.errors} 项无法读取。`)
+        : !this.stat ? t('Loading properties…', '正在读取属性…')
+        : !result ? t('Calculate folder size to see the total and item counts.', '点击“计算文件夹大小”查看总大小和文件数量。')
+        : result.errors ? t(`Partial total: ${result.errors} inaccessible entries.`, `部分统计：${result.errors} 项无法读取。`)
           : t('All accessible contents included.', '已包含所选路径下的全部可访问内容。'));
     const folderIcon = '<path d="M3 6h6l2 2h10v12H3V6Z"/><path d="M7 12h10M7 16h6"/>';
     const fileIcon = '<path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v5h4M9 12h6M9 16h6"/>';
@@ -132,7 +139,7 @@ button:hover{background:var(--vscode-button-hoverBackground)}button:focus-visibl
 footer{margin-top:24px;font-size:12px;color:var(--vscode-descriptionForeground);line-height:1.7}@media(max-width:420px){body{padding:16px}dl{grid-template-columns:1fr;gap:8px}dd{margin-bottom:10px}}
 </style></head><body><main>
 <header><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">${directory ? folderIcon : fileIcon}</svg><div><p class="eyebrow">${e(t('FILE BROWSER PLUS · PROPERTIES', '增强文件浏览器 · 属性'))}</p><h1>${e(name)}</h1></div></header>
-<section class="summary" aria-label="${e(t('Size', '大小'))}"><div class="card"><p class="label">${e(t('Size', '大小'))}</p><p class="size">${e(result ? formatSize(result.size, units()) : '—')}</p><p class="detail">${e(result ? `${result.size.toLocaleString()} ${t('bytes', '字节')}` : t('Waiting for calculation', '等待统计结果'))}</p></div>
+<section class="summary" aria-label="${e(t('Size', '大小'))}"><div class="card"><p class="label">${e(t('Size', '大小'))}</p><p class="size">${e(result ? formatSize(result.size, units()) : '—')}</p><p class="detail">${e(result ? `${result.size.toLocaleString()} ${t('bytes', '字节')}` : this.scanning ? t('Calculating…', '计算中…') : t('Not calculated', '未计算'))}</p></div>
 ${directory ? `<div class="card"><p class="label">${e(t('Contains', '包含'))}</p><p class="size">${result ? result.files.toLocaleString() : '—'} <span class="unit">${e(t('files', '个文件'))}</span></p><p class="detail">${result ? result.folders.toLocaleString() : '—'} ${e(t('subfolders', '个子文件夹'))}</p></div>` : ''}</section>
 <dl>${row(t('Name', '名称'), name)}${row(t('Type', '类型'), type + (link ? t(' (symbolic link)', '（符号链接）') : ''))}
 ${row(t('Full path', '完整路径'), this.uri.fsPath)}${this.uri.scheme !== 'file' ? row('URI', this.uri.toString()) : ''}
@@ -143,9 +150,10 @@ ${this.access?.rules ? row(t('Access rules', '访问规则'), this.access.rules.
 ${row(t('Attributes', '属性'), this.stat?.permissions === undefined ? t('Not provided', '未提供')
       : this.stat.permissions & vscode.FilePermission.Readonly ? t('Read-only', '只读') : t('No read-only flag', '未标记为只读'))}</dl>
 <p id="status" role="status" aria-live="polite" class="status${this.error ? ' error' : result?.errors ? ' warning' : ''}">${e(message)}</p>
-${result?.error ? `<p class="error">${e(result.error)}</p>` : ''}
 ${result?.skipped ? `<p class="detail">${e(t(`${result.skipped} child links / unsupported entries skipped.`, `已跳过 ${result.skipped} 个子链接或不支持的条目。`))}</p>` : ''}
-<div class="actions"><button data-action="${this.scanning ? 'cancel' : 'refresh'}">${e(this.scanning ? t('Stop calculation', '停止统计') : t('Refresh', '刷新'))}</button>
+<div class="actions">${this.scanning ? `<button data-action="cancel">${e(t('Stop calculation', '停止统计'))}</button>`
+      : `${directory ? `<button data-action="calculate">${e(result ? t('Recalculate', '重新计算') : t('Calculate Folder Size', '计算文件夹大小'))}</button>` : ''}
+<button class="${directory ? 'secondary' : ''}" data-action="refresh">${e(t('Refresh properties', '刷新属性'))}</button>`}
 <button class="secondary" data-action="copyPath">${e(t('Copy path', '复制路径'))}</button><button class="secondary" data-action="copySize" ${result ? '' : 'disabled'}>${e(t('Copy bytes', '复制字节数'))}</button>
 ${this.manage && this.access?.editable ? `<button class="secondary" data-action="permissions">${e(t('Edit permissions', '编辑权限'))}</button>` : ''}
 ${this.manage && directory ? `<button class="secondary" data-action="newFolder">${e(t('New folder', '新建文件夹'))}</button>` : ''}

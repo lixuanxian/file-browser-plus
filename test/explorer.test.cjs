@@ -14,7 +14,7 @@ class EventEmitter {
   fire() {}
   dispose() {}
 }
-let options, directories, files, calls, view, changed, gate, state;
+let options, directories, files, calls, view, configure, foldersChanged, gate, state;
 const folder = { uri: new Uri('/project'), name: 'project', index: 0 };
 const vscode = {
   Uri, EventEmitter, env: { language: 'en' },
@@ -23,11 +23,8 @@ const vscode = {
     workspaceFolders: [folder],
     getConfiguration: () => ({ get: (key, fallback) => options[key] ?? fallback }),
     getWorkspaceFolder: uri => uri.path.startsWith('/project/') ? folder : undefined,
-    onDidChangeWorkspaceFolders: disposable,
-    onDidChangeConfiguration: disposable,
-    onDidSaveTextDocument: disposable,
-    createFileSystemWatcher: () => ({ dispose() {}, onDidCreate: disposable, onDidDelete: disposable,
-      onDidChange: callback => { changed = callback; return disposable(); } }),
+    onDidChangeWorkspaceFolders: callback => { foldersChanged = callback; return disposable(); },
+    onDidChangeConfiguration: callback => { configure = callback; return disposable(); },
     fs: {
       readDirectory: async uri => { calls.push(['read', uri.path]); return directories[uri.path] ?? []; },
       stat: async uri => {
@@ -40,7 +37,7 @@ const vscode = {
   },
   window: {
     createTreeView: () => {
-      view = { visible: false, onDidChangeVisibility: callback => { view.visibility = callback; return disposable(); }, dispose() {} };
+      view = { visible: true, dispose() {} };
       return view;
     },
     withProgress: async (_options, callback) => callback()
@@ -70,24 +67,43 @@ async function until(check) {
   assert.fail('Timed out');
 }
 
-test('showing the view reuses fresh statistics; changes only rescan the affected subtree', async t => {
+test('Explorer offers manual folder calculations and a hidden workspace results view', () => {
+  const { contributes } = require('../package.json');
+  assert.equal(contributes.viewsContainers, undefined);
+  assert.equal(contributes.views.explorer.find(view => view.id === 'fileBrowserPlus.files').visibility, 'hidden');
+  const item = contributes.menus['explorer/context'].find(item => item.command === 'fileBrowserPlus.calculateFolderSize');
+  assert.match(item.when, /explorerResourceIsFolder/);
+  for (const key of ['autoRefresh', 'refreshDelay']) assert.ok(!(`fileBrowserPlus.${key}` in contributes.configuration.properties));
+});
+
+test('opening the results view, changing settings or changing roots never starts a scan', async t => {
+  const explorer = setup(t);
+  options.autoRefresh = true; // Legacy user settings cannot restart background scans.
+  assert.deepEqual(await explorer.getChildren(), []);
+  explorer.markChanged(new Uri('/project/src/a'));
+  configure({ affectsConfiguration: key => 'fileBrowserPlus.concurrency'.startsWith(key) });
+  configure({ affectsConfiguration: key => 'fileBrowserPlus.exclude'.startsWith(key) });
+  foldersChanged();
+  await explorer.resume();
+  assert.deepEqual(await explorer.getChildren(), []);
+  assert.deepEqual(calls, []);
+});
+
+test('changes mark the last result stale and only an explicit calculation updates it', async t => {
   const explorer = setup(t);
   await explorer.refresh();
   assert.equal(explorer.snapshot()[0].size, 30);
-  const initial = calls.length;
-  view.visible = true;
-  view.visibility({ visible: true });
-  await tick();
-  assert.equal(calls.length, initial, 'Visibility must not trigger a full scan');
-  options.autoRefresh = false;
+  calls = [];
   files['/project/src/a'] = 40;
-  changed(new Uri('/project/src/a'));
-  calls = [];
-  await explorer.resume();
-  assert.equal(explorer.snapshot()[0].size, 60);
-  assert.deepEqual(calls, [['read', '/project'], ['read', '/project/src'], ['stat', '/project/src/a']]);
-  calls = [];
+  explorer.markChanged(new Uri('/project/src/a'));
+  const [root] = await explorer.getChildren();
+  await explorer.getChildren(root);
+  assert.match(view.message, /out of date/i);
+  assert.equal(explorer.snapshot()[0].size, 30);
+  assert.deepEqual(calls, []);
   await explorer.refresh();
+  assert.equal(explorer.snapshot()[0].size, 60);
+  assert.doesNotMatch(view.message, /out of date/i);
   assert.ok(calls.some(([type, name]) => type === 'stat' && name === '/project/vendor/b'), 'Force refresh bypasses cached subtrees');
 });
 
@@ -111,7 +127,7 @@ test('stop drains active I/O, resume continues the checkpoint, and stopped chang
   assert.equal(explorer.snapshot()[0].paused, false);
   await explorer.stop();
   files['/project/f0'] = 12;
-  changed(new Uri('/project/f0'));
+  explorer.markChanged(new Uri('/project/f0'));
   await explorer.resume();
   assert.equal(explorer.snapshot()[0].size, 111, 'Changes while stopped are included');
 });
@@ -123,22 +139,20 @@ test('reopening the same project restores persisted totals without filesystem I/
   calls = [];
   const reopened = new FileExplorer({ appendLine() {} }, state);
   t.after(() => reopened.dispose());
-  await reopened.resume();
+  await reopened.getChildren();
   assert.equal(reopened.snapshot()[0].size, 30);
   assert.equal(reopened.snapshot()[0].cached, true);
   assert.deepEqual(calls, []);
-  options.autoRefresh = false;
-  changed(new Uri('/project/src/a'));
+  reopened.markChanged(new Uri('/project/src/a'));
   await tick();
   reopened.dispose();
   const invalidated = new FileExplorer({ appendLine() {} }, state);
   t.after(() => invalidated.dispose());
-  await invalidated.resume();
-  assert.equal(invalidated.snapshot()[0].cached, false, 'Dirty statistics were invalidated even with auto-refresh off');
-  assert.ok(calls.length > 0);
+  assert.deepEqual(await invalidated.getChildren(), [], 'Dirty statistics were invalidated');
+  assert.deepEqual(calls, []);
 });
 
-test('stale cached totals stay visible while a full validation replaces them', async t => {
+test('old results remain visible until a manual rescan completes', async t => {
   const explorer = setup(t);
   await explorer.refresh();
   const model = (await explorer.getChildren())[0].model;
@@ -146,14 +160,34 @@ test('stale cached totals stay visible while a full validation replaces them', a
   files['/project/vendor/b'] = 80;
   const releases = [];
   gate = () => new Promise(resolve => releases.push(resolve));
-  view.visible = true;
-  const refreshing = explorer.refresh(undefined, false);
+  calls = [];
+  await explorer.getChildren();
+  assert.deepEqual(calls, []);
+  const refreshing = explorer.refresh();
   await until(() => releases.length > 0);
   assert.equal(explorer.snapshot()[0].size, 30, 'Last complete totals remain visible during validation');
   gate = undefined;
   releases.forEach(resolve => resolve());
   await refreshing;
   assert.equal(explorer.snapshot()[0].size, 90);
+});
+
+test('changing exclusions cancels an in-flight scan without scheduling a replacement', async t => {
+  const explorer = setup(t);
+  const releases = [];
+  gate = () => new Promise(resolve => releases.push(resolve));
+  const running = explorer.refresh();
+  await until(() => releases.length > 0);
+  options.exclude = ['**/vendor'];
+  configure({ affectsConfiguration: key => 'fileBrowserPlus.exclude'.startsWith(key) });
+  gate = undefined;
+  releases.forEach(resolve => resolve());
+  await running;
+  assert.equal(calls.filter(([type, name]) => type === 'read' && name === '/project').length, 1);
+  assert.deepEqual(await explorer.getChildren(), []);
+  assert.equal(view.message, '', 'The empty state can show the manual calculation button');
+  await explorer.refresh();
+  assert.equal(explorer.snapshot()[0].size, 10);
 });
 
 test('force rescan replaces an in-flight checkpoint and never publishes its obsolete totals', async t => {
@@ -179,7 +213,8 @@ test('cached statistics never cross project identities or exclusion settings', a
   options.exclude = ['**/vendor'];
   const excluded = new FileExplorer({ appendLine() {} }, state);
   t.after(() => excluded.dispose());
-  await excluded.resume();
+  assert.deepEqual(await excluded.getChildren(), []);
+  await excluded.refresh();
   assert.equal(excluded.snapshot()[0].size, 10);
   assert.equal(excluded.snapshot()[0].cached, false);
   excluded.dispose();
@@ -187,7 +222,8 @@ test('cached statistics never cross project identities or exclusion settings', a
   t.after(() => { vscode.workspace.workspaceFolders = [folder]; });
   const other = new FileExplorer({ appendLine() {} }, state);
   t.after(() => other.dispose());
-  await other.resume();
+  assert.deepEqual(await other.getChildren(), []);
+  await other.refresh();
   assert.equal(other.snapshot()[0].size, 0);
   assert.equal(other.snapshot()[0].cached, false);
 });
@@ -202,8 +238,9 @@ test('old checkpoints expire so continuing revalidates metadata completed before
   gate = undefined;
   releases.forEach(resolve => resolve());
   await Promise.all([running, stopping]);
-  const model = (await explorer.getChildren())[0].model;
-  model.sessionStarted = Date.now() - 6 * 60_000;
+  const now = Date.now;
+  Date.now = () => now() + 6 * 60_000;
+  t.after(() => { Date.now = now; });
   files['/project/src/a'] = 70;
   await explorer.resume();
   assert.equal(explorer.snapshot()[0].size, 90, 'Expired checkpoints recheck files even if a watcher missed a change');

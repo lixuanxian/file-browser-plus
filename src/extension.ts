@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { config, entryUri, isEntry, FileExplorer } from './explorer';
+import { config, entryUri, isEntry, FileExplorer, units } from './explorer';
+import { scanFolder } from './measurement';
+import { ScanCancelled } from './scanner';
 import { formatSize, parseTreeLevel, type UnitSystem } from './format';
 import { FolderBrowser } from './browser';
 import { Previews } from './preview';
@@ -121,10 +123,58 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
 
-  async function chooseFolder(): Promise<vscode.Uri | undefined> {
+  async function chooseFolder(openLabel = t('Browse Folder', '浏览文件夹')): Promise<vscode.Uri | undefined> {
     const selected = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
-      openLabel: t('Browse Folder', '浏览文件夹') });
+      openLabel });
     return selected?.[0];
+  }
+
+  async function calculateFolderSize(value?: unknown): Promise<number | undefined> {
+    const uri = value instanceof vscode.Uri ? value : await chooseFolder(t('Calculate Folder Size', '计算文件夹大小'));
+    if (!uri) return;
+    if (!((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) {
+      throw new Error(t('Select a folder to calculate its size.', '请选择要计算大小的文件夹。'));
+    }
+    const name = uri.path.split('/').pop() || uri.fsPath;
+    return vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification, cancellable: true,
+      title: t(`Calculating folder size: ${name}`, `正在计算文件夹大小：${name}`)
+    }, async (progress, token) => {
+      let reported = 0;
+      const isCancelled = () => disposed || token.isCancellationRequested;
+      try {
+        const result = await scanFolder(uri, {
+          concurrency: config().get<number>('concurrency', 16), isCancelled,
+          onProgress: entries => {
+            if (isCancelled() || Date.now() - reported < 200) return;
+            reported = Date.now();
+            progress.report({ message: t(`${entries.toLocaleString()} entries`, `${entries.toLocaleString()} 项`) });
+          }
+        });
+        if (isCancelled()) return;
+        if (result.error) throw new Error(result.error);
+        const { size, files, folders, errors, skipped } = result;
+        const summary = `${name}: ${formatSize(size, units())} · `
+          + t(`${files} files · ${folders} subfolders`, `${files} 个文件 · ${folders} 个子文件夹`)
+          + (skipped ? t(` · ${skipped} skipped`, ` · 已跳过 ${skipped} 项`) : '');
+        const copy = t('Copy bytes', '复制字节数');
+        const choice = errors
+          ? vscode.window.showWarningMessage(summary + t(` · Partial total (${errors} inaccessible)`, ` · 统计不完整（${errors} 项无法访问）`), copy)
+          : vscode.window.showInformationMessage(summary, copy);
+        void choice.then(async action => {
+          if (action === copy) await vscode.env.clipboard.writeText(String(size));
+        }).then(undefined, error => output.appendLine(String(error)));
+        return size;
+      } catch (error) {
+        if (error instanceof ScanCancelled) return;
+        throw error;
+      }
+    });
+  }
+
+  async function calculateWorkspaceSizes(): Promise<void> {
+    await vscode.commands.executeCommand('fileBrowserPlus.files.focus');
+    await explorer.refresh();
   }
 
   async function browse(value?: unknown): Promise<void> {
@@ -166,7 +216,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (action === 'delete') properties?.dispose();
     else if (properties) await properties.refresh();
     await Promise.all([...browsers.values()].map(browser => browser.refresh()));
-    await explorer.refresh(undefined, false);
+    explorer.markChanged(uri);
   }
 
   async function onTarget(value: unknown, action: 'newFolder' | 'permissions' | 'delete' | 'preview' | 'previewWith'): Promise<void> {
@@ -210,17 +260,18 @@ export function activate(context: vscode.ExtensionContext) {
     { dispose: () => { disposed = true; statusGeneration++; } },
     { dispose: () => { for (const session of treeTerminals) session.dispose(); } },
     { dispose: () => { for (const properties of propertyPanels.values()) properties.dispose(); } },
-    register('refresh', value => explorer.refresh(isEntry(value) ? value : undefined)),
+    register('calculateFolderSize', calculateFolderSize),
+    register('refresh', calculateWorkspaceSizes), // Preserve existing keybindings.
     register('stopScan', () => explorer.stop()),
     register('resumeScan', () => explorer.resume()),
-    register('rescan', value => explorer.refresh(isEntry(value) ? value : undefined)),
+    register('rescan', calculateWorkspaceSizes),
     register('inspect', inspect),
     register('chooseResource', chooseResource),
     register('openTreeInTerminal', (value, level) => openTreeInTerminal(value, level)),
     register('reveal', async value => { const uri = targetUri(value); if (uri) await vscode.commands.executeCommand('revealInExplorer', uri); }),
     register('copySize', async value => {
       if (!isEntry(value) || !value.node) return;
-      if (value.measured === false || value.node.kind === 'link' || value.node.kind === 'unknown' || value.node.error) {
+      if (value.node.kind === 'link' || value.node.kind === 'unknown' || value.node.error) {
         void vscode.window.showInformationMessage(t('No measured size is available for this entry.', '该条目没有可用的大小统计。'));
         return;
       }
@@ -235,11 +286,12 @@ export function activate(context: vscode.ExtensionContext) {
       if (choice) await config().update('sortBy', choice.value, vscode.ConfigurationTarget.Global);
     }),
     vscode.window.onDidChangeActiveTextEditor(() => { void updateStatus(); }),
-    vscode.workspace.onDidSaveTextDocument(() => { void updateStatus(); }),
+    vscode.workspace.onDidSaveTextDocument(document => { explorer.markChanged(document.uri); void updateStatus(); }),
     vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('fileBrowserPlus')) void updateStatus(); })
   );
   const watcher = vscode.workspace.createFileSystemWatcher('**/*');
   const onFileChange = (uri: vscode.Uri) => {
+    explorer.markChanged(uri);
     if (uri.toString() === vscode.window.activeTextEditor?.document.uri.toString()) void updateStatus();
   };
   context.subscriptions.push(watcher, watcher.onDidChange(onFileChange), watcher.onDidCreate(onFileChange), watcher.onDidDelete(onFileChange));

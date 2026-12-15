@@ -2,17 +2,19 @@
 
 Browse folders, play recordings and inspect data in desktop VS Code. Previews work offline and follow your editor theme. English and Simplified Chinese are included.
 
-Right-click a folder in Explorer and choose **Browse in File Browser Plus**. Click a filename to open it, or choose **Preview File** from its context menu. The Activity Bar tree also shows recursive folder sizes.
+Use the built-in Explorer. Right-click a file and choose **Preview File**, or right-click a folder and choose **Browse in File Browser Plus** to open the folder browser.
 
-For a missing or misleading extension, choose **Preview With…** in Explorer, the File Browser Plus tree, the folder browser or an archive listing. Pick the actual format, such as **SQLite** or **TSV**, or choose **Archive** to detect the archive format. The original filename stays visible.
+For a missing or misleading extension, choose **Preview With…** in Explorer, the folder browser or an archive listing. Pick the actual format, such as **SQLite** or **TSV**, or choose **Archive** to detect the archive format. The original filename stays visible.
 
 ## Folder statistics
 
-Use **Stop Scanning** in the sidebar toolbar to pause work, then **Continue Scanning** to resume the retained progress. **Refresh Files** and **Rescan Statistics** force a complete new measurement. Stopping keeps the last complete totals visible; unfinished totals are never presented as complete. If files change while stopped, continuing checks the affected project again.
+Right-click a folder in Explorer and choose **Calculate Folder Size**. A notification shows progress, lets you cancel and offers **Copy bytes** when the scan finishes. You can also run the command from the Command Palette to pick any folder. **Show Properties** loads metadata immediately. Choose **Calculate Folder Size** in the panel when you need counts and totals.
 
-File changes normally recalculate only affected paths and their ancestors, reusing unchanged subtrees. Local file metadata is measured in the extension host to reduce per-file overhead; provider-backed resources use VS Code's filesystem API. Links are skipped to avoid loops and double counting.
+For a sortable breakdown across all workspace roots, run **File Browser Plus: Calculate Workspace Sizes** from the Command Palette. This opens **Workspace Sizes**, an optional view hidden by default in Explorer. Use **Stop Scanning** and **Continue Scanning** to pause and resume. Only the workspace calculation applies `fileBrowserPlus.exclude` (by default, `**/.git`). Single-folder, Properties and terminal calculations include all accessible contents. Scans skip child links to avoid loops and double counting.
 
-Statistics are cached in VS Code extension storage for the current project (all roots in a multi-root workspace count as one project). Up to **5 projects** are retained, evicting the least recently used. Cached results are fresh for **5 minutes**; older results appear immediately with a cached label while a full scan updates them when the sidebar is visible. Results expire after **24 hours**. File changes and exclusion changes invalidate persisted results, including while automatic refresh is off. A visible sidebar periodically validates results when automatic refresh is enabled. Cache storage is bounded to 24 MiB, and projects exceeding 200,000 entries per root remain available in memory without being persisted. Scan checkpoints are kept for the current window; reopening uses the last complete cached measurement.
+Recursive scans only run on request. Opening Explorer, refreshing properties, saving files and changing settings never start a scan. File changes mark workspace results as **Out of date**. Run **Calculate Workspace Sizes** again for current totals. The old `autoRefresh` and `refreshDelay` settings no longer apply.
+
+Workspace Sizes can restore cached results for up to **5 projects** for **24 hours**. Changes to files or exclusions invalidate the stored results. Cache storage is bounded to 24 MiB, and projects exceeding 200,000 entries per root remain in memory only.
 
 ## Listen while browsing
 
@@ -61,7 +63,7 @@ Archive members open read-only, without extracting files to disk. A Markdown ima
 
 The shared archive tab lists the first 1,000 entries. For local ZIP files the reader seeks directly to the directory and selected members. Standalone streams, compressed TAR data and extracted members are checked as they expand. Encrypted entries and links appear in the listing. If an archive changes, reopen it to browse the updated files.
 
-Use **Show Properties** for sizes, counts and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
+Use **Show Properties** for file metadata and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
 
 ## Install or develop
 

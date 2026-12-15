@@ -26,9 +26,9 @@ export function scanFolder(root: vscode.Uri, options: MeasurementOptions = {}): 
 }
 
 /** Follow an explicitly selected link once; recursive scanning still skips child links. */
-export async function measureResource(uri: vscode.Uri, options: MeasurementOptions = {}): Promise<SizeNode> {
+export async function measureResource(uri: vscode.Uri, options: MeasurementOptions = {}, metadata?: vscode.FileStat): Promise<SizeNode> {
   if (options.isCancelled?.()) throw new ScanCancelled();
-  const stat = await vscode.workspace.fs.stat(uri);
+  const stat = metadata ?? await vscode.workspace.fs.stat(uri);
   if (options.isCancelled?.()) throw new ScanCancelled();
   if (stat.type & FileKind.Directory) return scanFolder(uri, options);
   if (!(stat.type & FileKind.File)) throw new Error('This filesystem entry does not expose a file or directory size.');

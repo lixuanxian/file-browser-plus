@@ -2,7 +2,9 @@
   "extension.description": "浏览文件夹，管理文件和权限，预览文档、邮件、模板、音视频、设计稿、3D 模型及数据。",
   "extension.displayName": "增强文件浏览器",
   "view.welcome": "打开工作区或浏览任意文件夹。\n[打开文件夹](command:vscode.openFolder)\n[浏览任意文件夹](command:fileBrowserPlus.browseFolder)",
-  "command.refresh": "刷新文件列表",
+  "view.sizes": "工作区大小",
+  "view.calculate": "按需统计工作区内的文件夹大小。\n[计算工作区大小](command:fileBrowserPlus.rescan)",
+  "command.calculateFolderSize": "计算文件夹大小",
   "command.chooseResource": "选择任意文件或文件夹查看属性…",
   "command.openTreeInTerminal": "在终端中打开目录大小树",
   "config.terminal.maxDepth": "打开终端目录树时，Level 输入框的默认值。在终端按 + / - 即可调整，无需重新扫描。",
@@ -12,9 +14,7 @@
   "command.copySize": "复制大小（字节）",
   "command.sort": "更改排序方式",
   "command.settings": "打开增强文件浏览器设置",
-  "config.autoRefresh": "在文件创建、修改、删除或保存时自动刷新大小。",
-  "config.refreshDelay": "文件停止变化后，等待多少毫秒再刷新。",
-  "config.exclude": "仅用于侧边栏自动统计的 glob 排除规则，相对于工作区根目录，例如 **/node_modules。属性面板和终端手动统计不受这些规则影响，会包含全部可访问内容。",
+  "config.exclude": "仅用于“工作区大小”的 glob 排除规则，相对于工作区根目录，例如 **/node_modules。单个文件夹、属性面板和终端的大小统计不受这些规则影响。",
   "config.sortBy": "按大小（从大到小）或名称排序。",
   "config.unitSystem": "使用二进制单位（KiB、MiB、GiB）或十进制单位（KB、MB、GB）。",
   "config.showStatusBar": "在状态栏中显示当前文件的大小。",
@@ -28,5 +28,5 @@
   "command.delete": "删除…",
   "command.stopScan": "停止扫描",
   "command.resumeScan": "继续扫描",
-  "command.rescan": "重新扫描统计"
+  "command.rescan": "计算工作区大小"
 }

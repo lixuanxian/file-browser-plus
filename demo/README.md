@@ -1,6 +1,6 @@
 # File Browser Plus samples
 
-Open this folder in VS Code, then choose the File Browser Plus Activity Bar icon. You can also right-click a file in the standard Explorer and choose **Preview File**.
+Open this folder in VS Code. In Explorer, right-click a file and choose **Preview File**, or right-click a folder and choose **Browse in File Browser Plus**.
 
 | Sample | What to check |
 | --- | --- |

@@ -2,7 +2,9 @@
   "extension.description": "Browse folders, manage files and permissions, and preview documents, email, templates, media, designs, 3D models and data.",
   "extension.displayName": "File Browser Plus",
   "view.welcome": "Open a workspace or browse a folder.\n[Open Folder](command:vscode.openFolder)\n[Browse Any Folder](command:fileBrowserPlus.browseFolder)",
-  "command.refresh": "Refresh Files",
+  "view.sizes": "Workspace Sizes",
+  "view.calculate": "Calculate folder sizes on demand.\n[Calculate Workspace Sizes](command:fileBrowserPlus.rescan)",
+  "command.calculateFolderSize": "Calculate Folder Size",
   "command.chooseResource": "Inspect Any File or Folder…",
   "command.openTreeInTerminal": "Open Tree Size in Terminal",
   "config.terminal.maxDepth": "Default Level in the terminal tree depth prompt. Use + / - in the terminal to adjust it without rescanning.",
@@ -12,9 +14,7 @@
   "command.copySize": "Copy Size in Bytes",
   "command.sort": "Change Sort Order",
   "command.settings": "Open File Browser Plus Settings",
-  "config.autoRefresh": "Automatically refresh sizes when files are created, changed, deleted, or saved.",
-  "config.refreshDelay": "Wait this many milliseconds after the last file change before refreshing.",
-  "config.exclude": "Exclusion globs for automatic sidebar scans, relative to each workspace root. Example: **/node_modules. Properties and terminal measurements include all accessible contents and ignore these rules.",
+  "config.exclude": "Exclusion globs for Workspace Sizes, relative to each workspace root (e.g. **/node_modules). Single-folder calculations, Properties and terminal measurements ignore these rules.",
   "config.sortBy": "Sort by size (largest first) or name.",
   "config.unitSystem": "Use binary units (KiB, MiB, GiB) or decimal units (KB, MB, GB).",
   "config.showStatusBar": "Show the active file size in the status bar.",
@@ -28,5 +28,5 @@
   "command.delete": "Delete…",
   "command.stopScan": "Stop Scanning",
   "command.resumeScan": "Continue Scanning",
-  "command.rescan": "Rescan Statistics"
+  "command.rescan": "Calculate Workspace Sizes"
 }
