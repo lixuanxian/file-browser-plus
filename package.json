@@ -2,7 +2,7 @@
   "name": "file-browser-plus",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "icon": "media/icon.png",
   "publisher": "kgraph-ai",
   "repository": {
