@@ -14,13 +14,20 @@ import { TreeSizeTerminal } from './terminal';
 function targetUri(value: unknown): vscode.Uri | undefined {
   if (isEntry(value)) return entryUri(value);
   if (value instanceof vscode.Uri) return value;
-  return vscode.window.activeTextEditor?.document.uri;
+  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  return input instanceof vscode.TabInputCustom ? input.uri : vscode.window.activeTextEditor?.document.uri;
 }
 
 export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel(t('File Browser Plus', '增强文件浏览器'));
   const explorer = new FileExplorer(output, context.globalState);
   const previews = new Previews(context.extensionUri);
+  for (const { viewType } of context.extension.packageJSON.contributes.customEditors) {
+    context.subscriptions.push(vscode.window.registerCustomEditorProvider(viewType, previews, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: true
+    }));
+  }
   const browsers = new Map<string, FolderBrowser>();
   const treeTerminals = new Set<TreeSizeTerminal>();
   const propertyPanels = new Map<string, ResourceProperties>();

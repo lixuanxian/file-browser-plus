@@ -60,14 +60,18 @@ class FilePreview implements vscode.Disposable {
   private readonly listeners: vscode.Disposable[] = [];
   constructor(private uri: vscode.Uri, private readonly kind: PreviewKind, public format: string, extensionUri: vscode.Uri, private readonly offset: number,
     onClose: () => void, private readonly archive: ArchiveListing, private readonly members: ArchiveFiles,
-    private readonly openMember: (uri: vscode.Uri, format?: string) => Promise<void>) {
+    private readonly openMember: (uri: vscode.Uri, format?: string) => Promise<void>, editor?: vscode.WebviewPanel) {
     this.directory = vscode.Uri.joinPath(uri, '..');
     this.media = vscode.Uri.joinPath(extensionUri, 'media');
     this.library = vscode.Uri.joinPath(extensionUri, 'dist', 'pdfjs');
     this.visuals = vscode.Uri.joinPath(extensionUri, 'dist', 'visuals');
-    this.panel = vscode.window.createWebviewPanel('fileBrowserPlus.preview', uri.path.split('/').pop() || uri.path,
-      vscode.ViewColumn.Active, { enableScripts: isGrid(kind, format) || ['archive','json','pdf','audio','video','image','model','photoshop','markdown','template','scan'].includes(kind),
-        localResourceRoots: kind === 'archive' ? [this.media] : [this.directory, this.media, this.library, this.visuals], retainContextWhenHidden: true });
+    const options: vscode.WebviewOptions = {
+      enableScripts: isGrid(kind, format) || ['archive','json','pdf','audio','video','image','model','photoshop','markdown','template','scan'].includes(kind),
+      localResourceRoots: kind === 'archive' ? [this.media] : [this.directory, this.media, this.library, this.visuals]
+    };
+    this.panel = editor ?? vscode.window.createWebviewPanel('fileBrowserPlus.preview', posix.basename(uri.path),
+      vscode.ViewColumn.Active, { ...options, retainContextWhenHidden: true });
+    if (editor) editor.webview.options = options;
     this.uriLease = members.retain(uri);
     this.loading();
     if (kind === 'audio' || kind === 'video') {
@@ -96,6 +100,8 @@ class FilePreview implements vscode.Disposable {
     }));
     this.listeners.push(this.panel.onDidDispose(() => { this.dispose(); onClose(); }));
   }
+
+  matches(uri: vscode.Uri): boolean { return this.uri.toString() === uri.toString(); }
 
   show(offset?: number): void {
     this.panel.reveal();
@@ -146,7 +152,7 @@ class FilePreview implements vscode.Disposable {
   }
 
   changed(uri: vscode.Uri): void {
-    if (this.disposed || (uri.toString() !== this.uri.toString() &&
+    if (this.disposed || (!this.matches(uri) &&
         !(this.kind === 'iwork' && uri.toString().startsWith(this.uri.toString() + '/')))) return;
     if (this.kind === 'archive') this.pending?.abort();
     if (this.timer) clearTimeout(this.timer);
@@ -346,7 +352,7 @@ class FilePreview implements vscode.Disposable {
   }
 }
 
-export class Previews implements vscode.Disposable {
+export class Previews implements vscode.Disposable, vscode.CustomReadonlyEditorProvider {
   private readonly panels = new Map<string | symbol, FilePreview>();
   private readonly archive = new ArchiveListing();
   private readonly members = new ArchiveFiles();
@@ -359,12 +365,9 @@ export class Previews implements vscode.Disposable {
     const changed = (uri: vscode.Uri) => {
       this.archive.invalidate(uri);
       this.members.invalidate(uri);
-      if (!this.panels.size) return;
-      this.panels.get(archiveTab)?.changed(uri);
-      this.panels.get(uri.toString())?.changed(uri);
-      for (const panel of this.panels.values()) panel.partialChanged(uri);
-      for (let path = posix.dirname(uri.path); path !== '/' && path !== '.'; path = posix.dirname(path)) {
-        if (previewKind(path) === 'iwork') this.panels.get(uri.with({path}).toString())?.changed(uri);
+      for (const panel of this.panels.values()) {
+        panel.changed(uri);
+        panel.partialChanged(uri);
       }
     };
     this.events = [watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed),
@@ -378,6 +381,26 @@ export class Previews implements vscode.Disposable {
       }),
       vscode.workspace.onDidSaveTextDocument(doc => changed(doc.uri))];
   }
+
+  openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
+    const lease = this.members.retain(uri);
+    return { uri, dispose: () => lease?.dispose() };
+  }
+
+  async resolveCustomEditor({ uri }: vscode.CustomDocument, editor: vscode.WebviewPanel, token: vscode.CancellationToken): Promise<void> {
+    if (token.isCancellationRequested || this.disposed) return;
+    const kind = previewKind(uri.path);
+    if (!kind) throw new Error(t('Unsupported preview format.', '不支持此预览格式。'));
+    // VS Code owns each split and its resource. Never retarget an editor as the shared archive tab.
+    const key = Symbol('editor');
+    const panel = new FilePreview(uri, kind, fileFormat(uri.path), this.extensionUri, 0, () => this.panels.delete(key),
+      this.archive, this.members, (target, format) => this.open(target, undefined, undefined, format), editor);
+    this.panels.set(key, panel);
+    const cancellation = token.onCancellationRequested(() => editor.dispose());
+    try { await panel.refresh(); }
+    finally { cancellation.dispose(); }
+  }
+
   async openWith(uri: vscode.Uri): Promise<void> {
     const format = await chooseFormat(uri);
     if (format) await this.open(uri, undefined, undefined, format);
@@ -407,13 +430,15 @@ export class Previews implements vscode.Disposable {
       return;
     }
     if (kind === 'json' && (await vscode.workspace.fs.stat(uri)).size > JSON_LIMIT) { await openText(uri); return; }
+    for (const preview of this.panels.values()) {
+      if (preview.matches(uri) && preview.format === format && preview !== this.panels.get(archiveTab)) {
+        preview.show(offset);
+        return;
+      }
+    }
     const key = kind === 'archive' ? archiveTab : uri.toString();
     let panel = this.panels.get(key);
     if (panel && kind === 'archive') return panel.showArchive(uri, format);
-    if (panel && panel.format === format) {
-      panel.show(offset);
-      return;
-    }
     panel?.dispose();
     panel = new FilePreview(uri, kind, format, this.extensionUri, offset ?? 0, () => {
       this.panels.delete(key);

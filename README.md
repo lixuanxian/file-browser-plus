@@ -2,7 +2,12 @@
 
 Browse folders, play recordings and inspect data in desktop VS Code. Previews work offline and follow your editor theme. English and Simplified Chinese are included.
 
-Use the built-in Explorer. Right-click a file and choose **Preview File**, or right-click a folder and choose **Browse in File Browser Plus** to open the folder browser.
+## Preview from Explorer
+
+- Open a Parquet file, SQLite database, PDF, Office document or archive directly to preview it. VS Code honors your existing editor associations.
+- HTML, Markdown, JSON, CSV and templates still open as text. Images and common media keep their built-in viewers. Right-click a supported file and choose **Preview with File Browser Plus** or use the preview button in the editor title bar.
+- To switch editors, choose **Open With…** in Explorer or **Reopen Editor With…** on an editor tab, then select **File Browser Plus Preview**. Use **Configure Default Editor** to remember your choice for that file type. Previews are read-only and refresh when you save the file.
+- Right-click a folder and choose **Browse in File Browser Plus** to open the folder browser.
 
 For a missing or misleading extension, choose **Preview With…** in Explorer, the folder browser or an archive listing. Pick the actual format, such as **SQLite** or **TSV**, or choose **Archive** to detect the archive format. The original filename stays visible.
 
@@ -38,7 +43,7 @@ Data grids and archives use a default preview threshold of **200 MB** (200,000,0
 
 ### Preview a template with sample data
 
-Right-click an EJS, Handlebars or Mustache file and choose **Preview File**. The first render fills in sample values for common variables, nested properties and lists. Expand **Preview variables** to edit the JSON object, then choose **Render preview**. **Generate sample data** resets the values for the current template. Edits apply to the preview tab only.
+Right-click an EJS, Handlebars or Mustache file and choose **Preview with File Browser Plus**. The first render fills in sample values for common variables, nested properties and lists. Expand **Preview variables** to edit the JSON object, then choose **Render preview**. **Generate sample data** resets the values for the current template. Edits apply to the preview tab only.
 
 Templates render offline in a bounded JavaScript interpreter. Static relative EJS includes and named Handlebars/Mustache partials can use same-format files inside the template folder. Application helpers, runtime-selected partial files and server APIs are outside the preview. Local styles and images in the rendered HTML use the same resource rules as HTML previews.
 

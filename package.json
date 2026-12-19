@@ -2,7 +2,7 @@
   "name": "file-browser-plus",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "icon": "media/icon.png",
   "publisher": "kgraph-ai",
   "repository": {
@@ -51,6 +51,46 @@
     "package": "vsce package --no-dependencies --out .local/artifacts/"
   },
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "fileBrowserPlus.previewEditor",
+        "displayName": "%editor.preview%",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.{html,htm,md,markdown,mdown,json,csv,tsv,ejs,hbs,handlebars,mustache,eml,rtf,drawio,gltf,obj}"
+          },
+          {
+            "filenamePattern": "*.{png,jpg,jpeg,gif,webp,svg,bmp,avif,ico,mp3,wav,ogg,oga,mp4,webm}"
+          }
+        ]
+      },
+      {
+        "viewType": "fileBrowserPlus.binaryPreview",
+        "displayName": "%editor.preview%",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "*.{parquet,sqlite,sqlite3,db,pdf,ai,epub,ofd,vsdx,tif,tiff,msg}"
+          },
+          {
+            "filenamePattern": "*.{doc,docx,docm,dotx,dotm,wps,wpt,xls,xlsx,xlsb,xlsm,xltx,xltm,et,ett}"
+          },
+          {
+            "filenamePattern": "*.{ppt,pptx,pptm,potx,potm,ppsx,ppsm,dps,dpt,pages,numbers,key,odt,ott,ods,ots,odp,otp,odg,otg}"
+          },
+          {
+            "filenamePattern": "*.{psd,psb,sketch,fig,xd,glb,stl,ply,fbx}"
+          },
+          {
+            "filenamePattern": "*.{zip,7z,rar,tar,gz,bz2,xz,zst,tgz,tbz,tbz2,txz,tzst}"
+          },
+          {
+            "filenamePattern": "*.{flac,m4a,aac,opus,weba,amr,awb,silk,slk,aud,caf,3ga,ogv,mov,m4v,mkv,3gp,3g2,avi}"
+          }
+        ]
+      }
+    ],
     "views": {
       "explorer": [
         {
@@ -316,7 +356,7 @@
         },
         {
           "command": "fileBrowserPlus.preview",
-          "when": "resourceScheme != untitled && (!explorerResourceIsFolder || resourceExtname =~ /^(\\.pages|\\.numbers|\\.key)$/i)",
+          "when": "resourceScheme != untitled && !listMultiSelection && (!explorerResourceIsFolder || resourceExtname =~ /^\\.(pages|numbers|key)$/i) && resourceExtname =~ /^\\.(html|htm|md|markdown|mdown|json|csv|tsv|ejs|hbs|handlebars|mustache|eml|rtf|drawio|gltf|obj|png|jpg|jpeg|gif|webp|svg|bmp|avif|ico|mp3|wav|ogg|oga|mp4|webm|parquet|sqlite|sqlite3|db|pdf|ai|epub|ofd|vsdx|tif|tiff|msg|doc|docx|docm|dotx|dotm|wps|wpt|xls|xlsx|xlsb|xlsm|xltx|xltm|et|ett|ppt|pptx|pptm|potx|potm|ppsx|ppsm|dps|dpt|pages|numbers|key|odt|ott|ods|ots|odp|otp|odg|otg|psd|psb|sketch|fig|xd|glb|stl|ply|fbx|zip|7z|rar|tar|gz|bz2|xz|zst|tgz|tbz|tbz2|txz|tzst|flac|m4a|aac|opus|weba|amr|awb|silk|slk|aud|caf|3ga|ogv|mov|m4v|mkv|3gp|3g2|avi)$/i",
           "group": "navigation@90"
         },
         {
@@ -349,6 +389,13 @@
         {
           "command": "fileBrowserPlus.preview",
           "when": "resourceScheme != untitled",
+          "group": "navigation@90"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "fileBrowserPlus.preview",
+          "when": "resourceScheme != untitled && activeEditor != fileBrowserPlus.previewEditor && resourceExtname =~ /^\\.(html|htm|md|markdown|mdown|json|csv|tsv|ejs|hbs|handlebars|mustache|eml|rtf|drawio|gltf|obj|png|jpg|jpeg|gif|webp|svg|bmp|avif|ico|mp3|wav|ogg|oga|mp4|webm)$/i",
           "group": "navigation@90"
         }
       ]

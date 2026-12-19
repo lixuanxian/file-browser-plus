@@ -8,10 +8,11 @@ on:
 
 jobs:
   release:
-    if: ${{ !github.event.deleted }}
+    if: ${{ !github.event.deleted && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     permissions:
       contents: write
     steps:
@@ -35,6 +36,10 @@ jobs:
             echo "::error::Expected a release version such as v1.2.3"
             exit 1
           fi
+          if [[ "$tag" != "v$(node -p "require('./package.json').version")" ]]; then
+            echo "::error::Release tag must match package.json"
+            exit 1
+          fi
           echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
@@ -42,7 +47,11 @@ jobs:
       - run: npm test
       - run: xvfb-run -a npm run test:extension
       - name: Package VSIX
-        run: npm run package -- "$VERSION" --no-update-package-json
+        id: package
+        run: |
+          npm run package
+          asset=".local/artifacts/file-browser-plus-$VERSION.vsix"
+          echo "sha256=$(sha256sum "$asset" | cut -d " " -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         env:
@@ -72,6 +81,7 @@ jobs:
       id-token: write
     env:
       VERSION: ${{ needs.release.outputs.version }}
+      SHA256: ${{ needs.release.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -87,6 +97,9 @@ jobs:
         run: |
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --pattern "file-browser-plus-$VERSION.vsix" --dir "$RUNNER_TEMP"
+
+      - name: Verify the release asset
+        run: echo "$SHA256  $RUNNER_TEMP/file-browser-plus-$VERSION.vsix" | sha256sum --check -
 
       - name: Publish the VSIX
         run: npx --no-install vsce publish --oidc --packagePath "$RUNNER_TEMP/file-browser-plus-$VERSION.vsix"

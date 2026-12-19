@@ -195,6 +195,34 @@ exports.run = async function () {
   await openArchive('harbor.rar');
   await deadlineWait('The closed archive can be reopened', () => archiveTabs().length === 1);
   console.log('PASS single archive preview across editor groups, concurrent opens and reopening');
+
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  const demo = (...parts) => vscode.Uri.joinPath(extension.extensionUri, 'demo', ...parts);
+  const activeInput = () => vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  const expectEditor = async (uri, type) => {
+    await deadlineWait(`Expected ${type} for ${uri.path}`, () => {
+      const input = activeInput();
+      return input instanceof vscode.TabInputCustom && input.uri.toString() === uri.toString() && input.viewType === type;
+    });
+  };
+  const html = demo('field-guide.html');
+  for (const uri of [html, demo('data', 'stations.csv'), vscode.Uri.file(path.join(run, 'outside', 'external.txt'))]) {
+    await vscode.commands.executeCommand('vscode.open', uri);
+    await deadlineWait('Normal text opening is preserved', () => vscode.window.activeTextEditor?.document.uri.toString() === uri.toString());
+  }
+  await vscode.commands.executeCommand('vscode.openWith', html, 'fileBrowserPlus.previewEditor');
+  await expectEditor(html, 'fileBrowserPlus.previewEditor');
+  await vscode.commands.executeCommand('vscode.openWith', html, 'default');
+  await deadlineWait('Reopen as editable HTML', () => vscode.window.activeTextEditor?.document.uri.toString() === html.toString());
+  const mixed = vscode.Uri.file(path.join(run, 'first', 'stations.ParQUet'));
+  await vscode.workspace.fs.copy(demo('data', 'stations.parquet'), mixed);
+  for (const uri of [demo('data', 'stations.parquet'), mixed, demo('office', 'soundings.xlsx'), demo('archives', 'harbor.tar.gz'), demo('pdf', 'survey.pdf')]) {
+    await vscode.commands.executeCommand('vscode.open', uri);
+    await expectEditor(uri, 'fileBrowserPlus.binaryPreview');
+    await vscode.commands.executeCommand('fileBrowserPlus.preview', uri);
+    await expectEditor(uri, 'fileBrowserPlus.binaryPreview');
+  }
+  console.log('PASS native text defaults, HTML Open With, direct binary previews and command reuse');
   await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({ passed: true, snapshot: api.getSnapshot() }, null, 2));
   console.log('All extension integration checks passed.');
 };

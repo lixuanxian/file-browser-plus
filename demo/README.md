@@ -1,6 +1,6 @@
 # File Browser Plus samples
 
-Open this folder in VS Code. In Explorer, right-click a file and choose **Preview File**, or right-click a folder and choose **Browse in File Browser Plus**.
+Open this folder in VS Code. Open [stations.parquet](data/stations.parquet) directly to see the grid. Right-click [field-guide.html](field-guide.html) and choose **Preview with File Browser Plus**, or use **Open With… → File Browser Plus Preview**. To browse a folder, right-click it and choose **Browse in File Browser Plus**.
 
 | Sample | What to check |
 | --- | --- |

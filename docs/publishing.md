@@ -28,10 +28,12 @@ Choose one trigger per version. Use a stable version such as `1.2.3`. For an upd
 
 | Trigger | How to release | How the workflow selects the version |
 | --- | --- | --- |
-| Push a tag | From the intended release commit, run `git tag v1.2.3`, then `git push origin v1.2.3`. Substitute your release version in both commands. | The tag supplies `1.2.3`. The packaging step sets that version in the VSIX without editing the committed manifest. |
+| Push a tag | Commit the new version in the manifest and lockfile to `main`, run `git tag v1.2.3`, then `git push origin v1.2.3`. Substitute your release version in both commands. | The tag must match the committed `package.json` version. |
 | Run from GitHub | Set the desired version in `package.json` (for example, `npm version 1.2.3 --no-git-tag-version`), then commit any manifest and lockfile changes to `main`. Open **Actions → Release VSIX → Run workflow**, select `main` and run it. | The workflow reads `package.json` and creates the corresponding tag if needed. An existing tag must point to the selected commit. |
 
 In **Actions → Release VSIX**, check that both **release** and **Publish to Marketplace** succeeded. Confirm that the GitHub Release contains `file-browser-plus-<version>.vsix`. After Marketplace validation completes, check the version on the extension listing or search for `@id:kgraph-ai.file-browser-plus` in VS Code's Extensions view. [GitHub Releases](https://github.com/lixuanxian/file-browser-plus/releases) · [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=kgraph-ai.file-browser-plus)
+
+The build job records the SHA-256 digest of the packaged VSIX. The Marketplace job checks the downloaded asset against that digest before publishing.
 
 ## If a release fails
 

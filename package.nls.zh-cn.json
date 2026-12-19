@@ -21,12 +21,13 @@
   "config.concurrency": "每个工作区文件夹同时进行的文件系统操作上限。",
   "command.browse": "在增强文件浏览器中浏览",
   "command.browseFolder": "浏览任意文件夹…",
-  "command.preview": "预览文件",
+  "command.preview": "使用 File Browser Plus 预览",
   "command.previewWith": "选择预览方式…",
   "command.newFolder": "新建文件夹…",
   "command.permissions": "编辑权限…",
   "command.delete": "删除…",
   "command.stopScan": "停止扫描",
   "command.resumeScan": "继续扫描",
-  "command.rescan": "计算工作区大小"
+  "command.rescan": "计算工作区大小",
+  "editor.preview": "File Browser Plus 预览"
 }
