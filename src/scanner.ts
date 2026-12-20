@@ -41,7 +41,11 @@ export function createNode(name: string, path: string, type: number): SizeNode {
   return { name, path, kind, size: 0, files: 0, folders: 0, errors: 0, skipped: 0, children: [] };
 }
 
-export function createExcludeMatcher(patterns: readonly string[]): (path: string) => boolean {
+// Traversal prunes excluded parents before reading their children. Only watcher
+// events can arrive with ancestors that have not already been checked.
+function createEntryMatcher(patterns: readonly string[]): (path: string) => boolean {
+  if (!patterns.length) return () => false;
+  if (patterns.length === 1 && patterns[0] === '**/.git') return path => path === '.git' || path.endsWith('/.git');
   const matchers = patterns.filter(pattern => pattern.trim()).flatMap(pattern => {
     const normalized = pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
     const options = { dot: true, matchBase: !normalized.includes('/') && !pattern.startsWith('./'), nonegate: true, nocomment: true };
@@ -50,10 +54,15 @@ export function createExcludeMatcher(patterns: readonly string[]): (path: string
     if (normalized.endsWith('/**')) values.push(new Minimatch(normalized.slice(0, -3), options));
     return values;
   });
+  return path => matchers.some(matcher => matcher.match(path));
+}
+
+export function createExcludeMatcher(patterns: readonly string[]): (path: string) => boolean {
+  const matches = createEntryMatcher(patterns);
   return path => {
     let candidate = path;
     while (candidate) {
-      if (matchers.some(matcher => matcher.match(candidate))) return true;
+      if (matches(candidate)) return true;
       const slash = candidate.lastIndexOf('/');
       candidate = slash < 0 ? '' : candidate.slice(0, slash);
     }
@@ -83,10 +92,10 @@ export class DirectoryScan {
     const { fs, options, nodes, root } = this;
     const isCancelled = control.isCancelled ?? options.isCancelled;
     const onProgress = control.onProgress ?? options.onProgress;
-    const exclude = createExcludeMatcher(options.exclude ?? ['**/.git']);
+    const exclude = createEntryMatcher(options.exclude ?? ['**/.git']);
     const concurrency = Math.max(1, Math.min(64, Math.floor(options.concurrency ?? 16) || 16));
     const previousIndex = new Map<string, SizeNode>();
-    const previous = options.previousIndex ?? previousIndex;
+    const previous = options.previousIndex ?? (options.previous ? previousIndex : undefined);
     const dirty = new Set<string>();
     const changed = options.dirtyPaths ?? [''];
     // Build affected ancestor paths once; matching each file against every event is quadratic.
@@ -126,7 +135,7 @@ export class DirectoryScan {
             const path = node.path ? `${node.path}/${entryName}` : entryName;
             if (exclude(path)) continue;
             const child = createNode(entryName, path, type);
-            const cached = previous.get(path);
+            const cached = previous?.get(path);
             if (cached && cached.kind === child.kind && !cached.errors && !affected(path)) node.children.push(cached);
             else { node.children.push(child); nodes.push(child); }
           }
@@ -151,22 +160,39 @@ export class DirectoryScan {
       }
     }
     try {
-      let sinceYield = 0;
-      while (this.cursor < nodes.length && !isCancelled?.()) {
-        const batch: SizeNode[] = [];
-        while (this.cursor < nodes.length && batch.length < concurrency) {
-          batch.push(nodes[this.cursor++]!);
-        }
-        await Promise.all(batch.map(async node => {
-          await visit(node);
-          onProgress?.(++this.completed);
-        }));
-        sinceYield += batch.length;
-        if (sinceYield >= 256) {
-          sinceYield = 0;
-          await new Promise<void>(resolve => setImmediate(resolve));
-        }
-      }
+      // Refill each slot as soon as its I/O finishes, even if a sibling is slow.
+      // A directory can grow the queue; only finish after all active reads drain.
+      await new Promise<void>((resolve, reject) => {
+        let active = 0;
+        let yielding = false;
+        let failure: { error: unknown } | undefined;
+        const pump = () => {
+          if (yielding) return;
+          try {
+            while (!failure && active < concurrency && this.cursor < nodes.length && !isCancelled?.()) {
+              active++;
+              void processNode(nodes[this.cursor++]!);
+            }
+          } catch (error) { failure = { error }; }
+          if (!active) {
+            if (failure) reject(failure.error);
+            else resolve();
+          }
+        };
+        const processNode = async (node: SizeNode) => {
+          try {
+            await visit(node);
+            this.completed++;
+            onProgress?.(this.completed);
+          } catch (error) { failure ??= { error }; }
+          active--;
+          if (this.completed % 256 === 0 && !yielding) {
+            yielding = true;
+            setImmediate(() => { yielding = false; pump(); });
+          } else pump();
+        };
+        pump();
+      });
       if (isCancelled?.()) throw new ScanCancelled();
       // Every descendant occurs after its parent, so reverse order computes totals safely.
       for (let i = nodes.length - 1; i >= 0; i--) {
@@ -190,7 +216,9 @@ export function scanDirectory(fs: FileSystem, name: string, options: ScanOptions
   return new DirectoryScan(fs, name, options).run();
 }
 
+const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+
 export function sortedChildren(nodes: readonly SizeNode[], sortBy: string): SizeNode[] {
   return [...nodes].sort((a, b) => (sortBy === 'name' ? Number(b.kind === 'directory') - Number(a.kind === 'directory') : b.size - a.size)
-    || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    || compareNames(a.name, b.name));
 }

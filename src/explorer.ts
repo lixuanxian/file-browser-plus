@@ -113,13 +113,14 @@ export class FileExplorer implements vscode.TreeDataProvider<Entry>, vscode.Disp
 
   private indexModel(model: FolderModel): void {
     model.index.clear();
-    const queue = [model.root!];
-    for (let i = 0; i < queue.length; i++) {
-      const node = queue[i]!;
+    const directories: SizeNode[] = [];
+    const index = (node: SizeNode) => {
       model.index.set(node.path, node);
-      for (const child of node.children) queue.push(child);
+      if (node.children.length) directories.push(node);
       if (node.error) this.output.appendLine(`${entryUri({ model, node }).toString()}: ${node.error}`);
-    }
+    };
+    index(model.root!);
+    for (const directory of directories) for (const child of directory.children) index(child);
   }
 
   private syncFolders(): void {

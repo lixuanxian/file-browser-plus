@@ -159,16 +159,18 @@ exports.run = async function () {
       return tab?.label === path.basename(uri.fsPath) && tab.input instanceof vscode.TabInputWebview;
     });
   };
-  await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','templates','station.ejs'));
+  // Fixtures live in the checkout, not in the installed VSIX.
+  const demo = (...parts) => vscode.Uri.file(path.resolve(__dirname, '..', 'demo', ...parts));
+  await previewFixture(demo('templates', 'station.ejs'));
   for (const name of ['survey.sqlite','stations.csv','stations.parquet']) {
-    await previewFixture(vscode.Uri.joinPath(extension.extensionUri, 'demo', 'data', name));
+    await previewFixture(demo('data', name));
   }
   for (const name of ['scan.tiff','survey.eml','route.vsdx','guide.epub','survey.ofd']) {
-    await previewFixture(vscode.Uri.joinPath(extension.extensionUri,'demo','documents',name));
+    await previewFixture(demo('documents', name));
   }
   const bundle = vscode.Uri.file(path.join(run,'outside','directory.pages'));
   const { unzipSync } = require('fflate');
-  const packageFiles = unzipSync(await fs.readFile(path.join(extension.extensionPath,'demo','iwork','survey.pages')));
+  const packageFiles = unzipSync(await fs.readFile(demo('iwork', 'survey.pages').fsPath));
   for (const [name, bytes] of Object.entries(packageFiles)) {
     if (name.endsWith('/')) continue;
     const member = vscode.Uri.joinPath(bundle,...name.split('/'));
@@ -178,8 +180,7 @@ exports.run = async function () {
   await previewFixture(bundle);
   console.log('PASS document and template preview commands, including an iWork directory package');
   const archiveNames = ['harbor.tar.gz', 'harbor.zip', 'harbor.7z', 'harbor.rar'];
-  const openArchive = name => vscode.commands.executeCommand('fileBrowserPlus.preview',
-    vscode.Uri.joinPath(extension.extensionUri, 'demo', 'archives', name));
+  const openArchive = name => vscode.commands.executeCommand('fileBrowserPlus.preview', demo('archives', name));
   const allTabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs);
   const archiveTabs = () => allTabs().filter(tab => tab.input instanceof vscode.TabInputWebview && archiveNames.includes(tab.label));
   await openArchive('harbor.tar.gz');
@@ -197,7 +198,14 @@ exports.run = async function () {
   console.log('PASS single archive preview across editor groups, concurrent opens and reopening');
 
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-  const demo = (...parts) => vscode.Uri.joinPath(extension.extensionUri, 'demo', ...parts);
+  const model = demo('models', 'marker.gltf');
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(model));
+  await vscode.commands.executeCommand('fileBrowserPlus.preview');
+  await deadlineWait('Preview targets the active glTF text editor without an explicit URI', () => {
+    const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    return tab?.label === 'marker.gltf' && tab.input instanceof vscode.TabInputWebview;
+  });
+  console.log('PASS preview from the active glTF text editor');
   const activeInput = () => vscode.window.tabGroups.activeTabGroup.activeTab?.input;
   const expectEditor = async (uri, type) => {
     await deadlineWait(`Expected ${type} for ${uri.path}`, () => {

@@ -2,7 +2,7 @@
   "name": "file-browser-plus",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "media/icon.png",
   "publisher": "kgraph-ai",
   "repository": {
@@ -54,7 +54,7 @@
     "customEditors": [
       {
         "viewType": "fileBrowserPlus.previewEditor",
-        "displayName": "%editor.preview%",
+        "displayName": "%command.preview%",
         "priority": "option",
         "selector": [
           {
@@ -67,7 +67,7 @@
       },
       {
         "viewType": "fileBrowserPlus.binaryPreview",
-        "displayName": "%editor.preview%",
+        "displayName": "%command.preview%",
         "priority": "default",
         "selector": [
           {
@@ -368,6 +368,18 @@
           "command": "fileBrowserPlus.permissions",
           "when": "resourceScheme == file",
           "group": "9_fileBrowserPlus@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "fileBrowserPlus.preview",
+          "when": "resourceScheme != untitled && resourceExtname =~ /^\\.(html|htm|md|markdown|mdown|json|csv|tsv|ejs|hbs|handlebars|mustache|eml|rtf|drawio|gltf|obj|png|jpg|jpeg|gif|webp|svg|bmp|avif|ico|mp3|wav|ogg|oga|mp4|webm|parquet|sqlite|sqlite3|db|pdf|ai|epub|ofd|vsdx|tif|tiff|msg|doc|docx|docm|dotx|dotm|wps|wpt|xls|xlsx|xlsb|xlsm|xltx|xltm|et|ett|ppt|pptx|pptm|potx|potm|ppsx|ppsm|dps|dpt|pages|numbers|key|odt|ott|ods|ots|odp|otp|odg|otg|psd|psb|sketch|fig|xd|glb|stl|ply|fbx|zip|7z|rar|tar|gz|bz2|xz|zst|tgz|tbz|tbz2|txz|tzst|flac|m4a|aac|opus|weba|amr|awb|silk|slk|aud|caf|3ga|ogv|mov|m4v|mkv|3gp|3g2|avi)$/i",
+          "group": "navigation@90"
+        },
+        {
+          "command": "fileBrowserPlus.previewWith",
+          "when": "resourceScheme != untitled && resourceExtname =~ /^\\.(html|htm|md|markdown|mdown|json|csv|tsv|ejs|hbs|handlebars|mustache|eml|rtf|drawio|gltf|obj|png|jpg|jpeg|gif|webp|svg|bmp|avif|ico|mp3|wav|ogg|oga|mp4|webm|parquet|sqlite|sqlite3|db|pdf|ai|epub|ofd|vsdx|tif|tiff|msg|doc|docx|docm|dotx|dotm|wps|wpt|xls|xlsx|xlsb|xlsm|xltx|xltm|et|ett|ppt|pptx|pptm|potx|potm|ppsx|ppsm|dps|dpt|pages|numbers|key|odt|ott|ods|ots|odp|otp|odg|otg|psd|psb|sketch|fig|xd|glb|stl|ply|fbx|zip|7z|rar|tar|gz|bz2|xz|zst|tgz|tbz|tbz2|txz|tzst|flac|m4a|aac|opus|weba|amr|awb|silk|slk|aud|caf|3ga|ogv|mov|m4v|mkv|3gp|3g2|avi)$/i",
+          "group": "navigation@91"
         }
       ],
       "editor/title/context": [

@@ -29,13 +29,19 @@ export interface CacheState {
 
 /** Flat trees avoid JSON recursion limits; compression keeps extension state bounded. */
 function flatten(root: SizeNode): Row[] {
-  const queue = [{ node: root, parent: -1 }];
+  // Complete scans already know their counts. Avoid building a second large tree
+  // just to discover it cannot fit in the persistent cache.
+  if (root.files + root.folders + root.skipped >= MAX_NODES) throw new Error('Statistics cache node limit exceeded.');
+  const directories: { node: SizeNode; index: number }[] = [];
   const rows: Row[] = [];
-  for (let i = 0; i < queue.length; i++) {
-    if (queue.length > MAX_NODES) throw new Error('Statistics cache node limit exceeded.');
-    const { node, parent } = queue[i]!;
+  function append(node: SizeNode, parent: number): void {
+    if (rows.length >= MAX_NODES) throw new Error('Statistics cache node limit exceeded.');
+    if (node.children.length) directories.push({ node, index: rows.length });
     rows.push([parent, node.name, node.kind, node.size, node.files, node.folders, node.errors, node.skipped, node.error ?? null]);
-    for (const child of node.children) queue.push({ node: child, parent: i });
+  }
+  append(root, -1);
+  for (const { node, index } of directories) {
+    for (const child of node.children) append(child, index);
   }
   return rows;
 }
@@ -114,7 +120,7 @@ export class ProjectScanCache {
       if (Buffer.byteLength(json) > MAX_BYTES) return this.invalidate(key);
     } catch { return this.invalidate(key); }
     return this.enqueue(async () => {
-      const data = (await compress(json)).toString('base64');
+      const data = (await compress(json, { level: 1 })).toString('base64');
       const records = this.records().filter(record => record.key !== key);
       records.unshift({ key, data, saved: this.now(), used: this.now() });
       let bytes = 0;

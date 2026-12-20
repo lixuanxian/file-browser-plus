@@ -50,6 +50,9 @@ test('prunes .git by default but includes node_modules', async () => {
   assert.equal(result.size, 20);
   assert.deepEqual(result.children.map(node => node.name), ['node_modules']);
   assert.ok(!data.calls.includes('.git'));
+  const excluded = createExcludeMatcher(['**/.git']);
+  assert.ok(excluded('packages/app/.git/objects/ab'));
+  assert.ok(!excluded('packages/app/.gitignore'));
 });
 
 test('supports nested and anchored globs and prunes subtree patterns', async () => {
@@ -93,6 +96,24 @@ test('respects bounded concurrency while running operations in parallel', async 
   const result = await scanDirectory(data.fs, 'project', { concurrency: 4 });
   assert.equal(result.size, 40);
   assert.equal(data.maximum(), 4);
+});
+
+test('a slow file does not block processing newly discovered siblings in a free slot', async () => {
+  const calls = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const scan = scanDirectory({
+    readDirectory: async path => path ? [['child', 1]] : [['slow', 1], ['next', 2]],
+    stat: async path => {
+      calls.push(path);
+      if (path === 'slow') await blocked;
+      return { type: 1, size: 7 };
+    }
+  }, 'project', { concurrency: 2 });
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  assert.deepEqual(calls, ['slow', 'next/child']);
+  assert.equal((await scan).size, 14);
 });
 
 test('cancels a scan and does not return partial results as complete', async () => {

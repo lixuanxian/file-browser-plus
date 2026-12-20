@@ -1,22 +1,38 @@
 import * as vscode from 'vscode';
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, type Dirent, type Stats } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { sep } from 'node:path';
 import { FileKind, ScanCancelled, scanDirectory, type FileSystem, type ScanOptions, type SizeNode } from './scanner';
 
 export type MeasurementOptions = Pick<ScanOptions, 'isCancelled' | 'onProgress' | 'concurrency'>;
 
+function fileKind(value: Dirent | Stats): number {
+  return value.isSymbolicLink() ? FileKind.SymbolicLink : value.isDirectory() ? FileKind.Directory
+    : value.isFile() ? FileKind.File : FileKind.Unknown;
+}
+
 export function fileSystem(root: vscode.Uri): FileSystem {
+  if (root.scheme === 'file') {
+    // Paths here are built only from readdir names, relative to the selected root.
+    const base = root.fsPath.endsWith(sep) ? root.fsPath : root.fsPath + sep;
+    return {
+      readDirectory: async path => {
+        const entries = await readdir(base + path, { withFileTypes: true });
+        return entries.map(entry => [entry.name, fileKind(entry)]);
+      },
+      // Use the lightweight callback API on the per-file hot path. Never follow child links.
+      stat: path => new Promise((resolve, reject) => {
+        lstat(base + path, (error, value) => {
+          if (error) reject(error);
+          else resolve({ type: fileKind(value), size: value.size });
+        });
+      })
+    };
+  }
   const uri = (path: string) => path ? vscode.Uri.joinPath(root, path) : root;
   return {
     readDirectory: path => vscode.workspace.fs.readDirectory(uri(path)),
-    // Local metadata stays in the extension host instead of one cross-process request per file.
-    // Virtual/remote providers continue to use their VS Code filesystem implementation.
-    stat: async path => {
-      if (root.scheme !== 'file') return vscode.workspace.fs.stat(uri(path));
-      const value = await lstat(join(root.fsPath, path));
-      return { type: value.isSymbolicLink() ? FileKind.SymbolicLink : value.isDirectory() ? FileKind.Directory
-        : value.isFile() ? FileKind.File : FileKind.Unknown, size: value.size };
-    }
+    stat: path => vscode.workspace.fs.stat(uri(path))
   };
 }
 

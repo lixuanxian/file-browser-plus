@@ -1,6 +1,6 @@
 # File Browser Plus samples
 
-Open this folder in VS Code. Open [stations.parquet](data/stations.parquet) directly to see the grid. Right-click [field-guide.html](field-guide.html) and choose **Preview with File Browser Plus**, or use **Open With… → File Browser Plus Preview**. To browse a folder, right-click it and choose **Browse in File Browser Plus**.
+Open this folder in VS Code. Open [stations.parquet](data/stations.parquet) directly to see the grid. Right-click [field-guide.html](field-guide.html) and choose **Preview**, or use **Open With… → Preview**. To browse a folder, right-click it and choose **Browse Folder**.
 
 | Sample | What to check |
 | --- | --- |
@@ -22,4 +22,4 @@ Open this folder in VS Code. Open [stations.parquet](data/stations.parquet) dire
 | [Apple iWork](iwork/) | Compare the survey text in Pages, the depth reading in Numbers and the two slides in Keynote. |
 | [EJS template](templates/station.ejs) | Open the preview, change the survey title and station names under **Preview variables**, and render it again. |
 
-Use **Browse in File Browser Plus** on this folder to try filtering and sorting. Create an empty test folder with **New folder**, inspect its properties, then delete that test folder to try the confirmation dialog.
+Use **Browse Folder** on this folder to try filtering and sorting. Create an empty test folder with **New folder**, inspect its properties, then delete that test folder to try the confirmation dialog.

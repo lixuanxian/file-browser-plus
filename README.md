@@ -5,15 +5,15 @@ Browse folders, play recordings and inspect data in desktop VS Code. Previews wo
 ## Preview from Explorer
 
 - Open a Parquet file, SQLite database, PDF, Office document or archive directly to preview it. VS Code honors your existing editor associations.
-- HTML, Markdown, JSON, CSV and templates still open as text. Images and common media keep their built-in viewers. Right-click a supported file and choose **Preview with File Browser Plus** or use the preview button in the editor title bar.
-- To switch editors, choose **Open With…** in Explorer or **Reopen Editor With…** on an editor tab, then select **File Browser Plus Preview**. Use **Configure Default Editor** to remember your choice for that file type. Previews are read-only and refresh when you save the file.
-- Right-click a folder and choose **Browse in File Browser Plus** to open the folder browser.
+- HTML, Markdown, JSON, CSV and templates still open as text. Images and common media keep their built-in viewers. Right-click a supported file in Explorer or inside its text editor and choose **Preview**. Use **Preview With…** to pick a different format. The editor title bar also has a preview button.
+- To switch editors, choose **Open With…** in Explorer or **Reopen Editor With…** on an editor tab, then select **Preview**. Use **Configure Default Editor** to remember your choice for that file type. Previews are read-only and refresh when you save the file.
+- Right-click a folder and choose **Browse Folder** to open the folder browser.
 
 For a missing or misleading extension, choose **Preview With…** in Explorer, the folder browser or an archive listing. Pick the actual format, such as **SQLite** or **TSV**, or choose **Archive** to detect the archive format. The original filename stays visible.
 
 ## Folder statistics
 
-Right-click a folder in Explorer and choose **Calculate Folder Size**. A notification shows progress, lets you cancel and offers **Copy bytes** when the scan finishes. You can also run the command from the Command Palette to pick any folder. **Show Properties** loads metadata immediately. Choose **Calculate Folder Size** in the panel when you need counts and totals.
+Right-click a folder in Explorer and choose **Calculate Folder Size**. A notification shows progress, lets you cancel and offers **Copy bytes** when the scan finishes. You can also run the command from the Command Palette to pick any folder. **Properties** loads metadata immediately. Choose **Calculate Folder Size** in the panel when you need counts and totals.
 
 For a sortable breakdown across all workspace roots, run **File Browser Plus: Calculate Workspace Sizes** from the Command Palette. This opens **Workspace Sizes**, an optional view hidden by default in Explorer. Use **Stop Scanning** and **Continue Scanning** to pause and resume. Only the workspace calculation applies `fileBrowserPlus.exclude` (by default, `**/.git`). Single-folder, Properties and terminal calculations include all accessible contents. Scans skip child links to avoid loops and double counting.
 
@@ -43,7 +43,7 @@ Data grids and archives use a default preview threshold of **200 MB** (200,000,0
 
 ### Preview a template with sample data
 
-Right-click an EJS, Handlebars or Mustache file and choose **Preview with File Browser Plus**. The first render fills in sample values for common variables, nested properties and lists. Expand **Preview variables** to edit the JSON object, then choose **Render preview**. **Generate sample data** resets the values for the current template. Edits apply to the preview tab only.
+Right-click an EJS, Handlebars or Mustache file and choose **Preview**. The first render fills in sample values for common variables, nested properties and lists. Expand **Preview variables** to edit the JSON object, then choose **Render preview**. **Generate sample data** resets the values for the current template. Edits apply to the preview tab only.
 
 Templates render offline in a bounded JavaScript interpreter. Static relative EJS includes and named Handlebars/Mustache partials can use same-format files inside the template folder. Application helpers, runtime-selected partial files and server APIs are outside the preview. Local styles and images in the rendered HTML use the same resource rules as HTML previews.
 
@@ -68,7 +68,7 @@ Archive members open read-only, without extracting files to disk. A Markdown ima
 
 The shared archive tab lists the first 1,000 entries. For local ZIP files the reader seeks directly to the directory and selected members. Standalone streams, compressed TAR data and extracted members are checked as they expand. Encrypted entries and links appear in the listing. If an archive changes, reopen it to browse the updated files.
 
-Use **Show Properties** for file metadata and permissions, or **Open Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
+Use **Properties** for file metadata and permissions, or **Tree Size in Terminal** for a directory breakdown. The sample guide includes files for each viewer. [Browse the samples](demo/README.md)
 
 ## Install or develop
 

@@ -72,21 +72,26 @@ test('unsupported and inaccessible entries report failures instead of zero sizes
   await assert.rejects(measureResource(new Uri('/missing')), /unavailable/);
 });
 
-test('local file statistics use native metadata and preserve exact and empty file sizes', async t => {
+test('local scans enumerate natively, count empty files and skip directory links', async t => {
   const fs = require('node:fs/promises');
   const base = path.resolve(__dirname, '../.local/test-runs');
   await fs.mkdir(base, { recursive: true });
   const directory = await fs.mkdtemp(path.join(base, 'local-metadata-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   await fs.writeFile(path.join(directory, 'bytes.bin'), Buffer.alloc(123));
-  await fs.writeFile(path.join(directory, 'empty'), Buffer.alloc(0));
+  await fs.mkdir(path.join(directory, 'nested'));
+  await fs.writeFile(path.join(directory, 'nested', 'empty'), Buffer.alloc(0));
+  await fs.symlink(path.join(directory, 'nested'), path.join(directory, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   const root = new Uri(directory.replace(/\\/g, '/'));
   root.scheme = 'file';
   files = { [root.path]: { type: 2 } };
-  directories = { [root.path]: [['bytes.bin', 1], ['empty', 1]] };
+  directories = {}; // The provider has no listing for this native folder.
   statCalls = 0;
   const result = await measureResource(root);
   assert.equal(result.size, 123);
   assert.equal(result.files, 2);
+  assert.equal(result.folders, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.errors, 0);
   assert.equal(statCalls, 1, 'Only the explicitly selected root needs a VS Code stat request');
 });

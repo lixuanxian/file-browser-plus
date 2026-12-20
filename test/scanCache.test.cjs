@@ -93,3 +93,17 @@ test('oversized projects remove a previous cache instead of persisting outdated 
   await cache.save('p', folders);
   assert.deepEqual(await cache.load('p'), []);
 });
+
+test('complete oversized scans skip serialization before visiting any children', async () => {
+  const f = fixture();
+  const folders = f.folders();
+  const root = folders[0].root;
+  root.files = 199999;
+  root.folders = 1;
+  let visited = false;
+  Object.defineProperty(root, 'children', { get() { visited = true; return []; } });
+  const cache = new ProjectScanCache(f.state, f.now);
+  await cache.save('large', folders);
+  assert.equal(visited, false);
+  assert.deepEqual(await cache.load('large'), []);
+});
